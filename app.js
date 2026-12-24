@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const view = $('#view'), vctx = view.getContext('2d');
 const W = 1080, COLS = 96, PITCH = W / COLS;
-const MAX_SIDE = 1080, CLIP_MAX = 5, CLIP_FPS = 20, PHOTO_LEN = 7;
+const MAX_SIDE = 1080, PHOTO_SIDE = 2048, CLIP_MAX = 5, CLIP_FPS = 20, PHOTO_LEN = 7;
 const STYLES = {
   rose: { bg: '#0d0309', lo: [255, 70, 130], hi: [255, 236, 242] },
   mono: { bg: '#050507', lo: [130, 135, 150], hi: [255, 255, 255] },
@@ -19,8 +19,8 @@ const say = t => { $('#status').textContent = t; };
 const opt = n => document.querySelector(`input[name=${n}]:checked`).value;
 
 /* ---------- input ---------- */
-function shrink(el, w, h) {
-  const k = Math.min(1, MAX_SIDE / Math.max(w, h));
+function shrink(el, w, h, max = MAX_SIDE) {
+  const k = Math.min(1, max / Math.max(w, h));
   const c = canvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
   c.getContext('2d', { willReadFrequently: true }).drawImage(el, 0, 0, c.width, c.height);
   return c;
@@ -52,7 +52,7 @@ async function readVideo(file) {
 }
 async function readImage(file) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const c = shrink(bmp, bmp.width, bmp.height);
+  const c = shrink(bmp, bmp.width, bmp.height, PHOTO_SIDE);
   bmp.close();
   return { type: 'image', frames: [c], len: PHOTO_LEN };
 }
@@ -129,6 +129,51 @@ function detailCentre(c) {
   return sum ? [sx / sum / 64 * c.width, sy / sum / 64 * c.height] : [c.width / 2, c.height / 2];
 }
 
+// The face model misses small faces, so if the whole picture shows none, look section by section.
+async function searchFace(c) {
+  const whole = await findFace(c);
+  if (whole.length || !mesh) return whole;
+  const short = Math.min(c.width, c.height);
+  for (const side of [short, short * .55, short * .32].map(Math.round)) {
+    if (side < 96) break;
+    const steps = len => { const n = Math.ceil((len - side) / (side * .6)) + 1; return Array.from({ length: n }, (_, i) => Math.round(n > 1 ? i * (len - side) / (n - 1) : 0)); };
+    const tile = canvas(side, side), g = tile.getContext('2d'), hits = [];
+    for (const y of steps(c.height)) for (const x of steps(c.width)) {
+      g.drawImage(c, x, y, side, side, 0, 0, side, side);
+      for (const f of await findFace(tile)) {
+        const face = f.map(([a, b]) => [a + x, b + y]);
+        // overlapping sections see the same face twice
+        if (!hits.some(h => Math.hypot(h[1][0] - face[1][0], h[1][1] - face[1][1]) < Math.abs(h[263][0] - h[33][0]) * .6)) hits.push(face);
+      }
+      if (!mesh) return hits;
+    }
+    if (hits.length) return hits;
+  }
+  return [];
+}
+async function analyse(s) {
+  const [ax, ay, aw, ah] = s.area.map(Math.round);
+  const part = canvas(aw, ah);
+  part.getContext('2d').drawImage(s.frames[0], ax, ay, aw, ah, 0, 0, aw, ah);
+  const faces = (await searchFace(part)).map(f => f.map(([x, y]) => [x + ax, y + ay]));
+  s.face = faces.length > 0; s.blink = null; s.span = 0;
+  if (s.face) {
+    const big = faces.reduce((a, b) => Math.abs(b[263][0] - b[33][0]) > Math.abs(a[263][0] - a[33][0]) ? b : a);
+    s.focus = [(big[33][0] + big[263][0]) / 2, (big[33][1] + big[263][1]) / 2];
+    s.span = Math.hypot(big[263][0] - big[33][0], big[263][1] - big[33][1]);
+    if (s.type === 'image') s.blink = [0, .35, .7, 1].map(t => t ? blinkFrame(s.frames[0], faces, t) : s.frames[0]);
+  } else {
+    const [x, y] = detailCentre(part);
+    s.focus = [ax + x, ay + y];
+  }
+}
+const found = s => s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
+  : s.face ? 'Found their eyes. Watch them blink.' : 'No face found, so it sways in a breeze.';
+function show(s) {
+  src = s; cam = null; version++; lastFile = null; $('#share').hidden = true;
+  start = performance.now(); setButtons(true); say(found(s));
+}
+
 async function load(file) {
   if (!file) return;
   const kind = file.type.split('/')[0];
@@ -138,36 +183,102 @@ async function load(file) {
   setButtons(false); say('Reading…');
   try {
     const s = kind === 'video' ? await readVideo(file) : await readImage(file);
+    s.area = [0, 0, s.frames[0].width, s.frames[0].height];
     say('Looking for eyes…');
-    const faces = await findFace(s.frames[0]);
-    if (mine !== job) return;
-    s.face = faces.length > 0;
-    if (s.face) {
-      const big = faces.reduce((a, b) => Math.abs(b[263][0] - b[33][0]) > Math.abs(a[263][0] - a[33][0]) ? b : a);
-      s.focus = [(big[33][0] + big[263][0]) / 2, (big[33][1] + big[263][1]) / 2];
-      s.span = Math.hypot(big[263][0] - big[33][0], big[263][1] - big[33][1]);
-      if (s.type === 'image') s.blink = [0, .35, .7, 1].map(t => t ? blinkFrame(s.frames[0], faces, t) : s.frames[0]);
-    } else s.focus = detailCentre(s.frames[0]);
-    src = s; lastFile = null; $('#share').hidden = true;
-    start = performance.now();
-    setButtons(true);
-    say(s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
-      : s.face ? 'Found their eyes. Watch them blink.' : 'No face found, so it sways in a breeze.');
+    await analyse(s);
+    if (mine === job) show(s);
   } catch (e) {
     console.error(e);
     if (mine === job) { say('Could not read that file. Try a JPG, PNG or MP4.'); setButtons(!!src); }
   }
 }
 
+/* ---------- choose the area ---------- */
+const dlg = $('#cropper'), pad = $('#pad'), pctx = pad.getContext('2d');
+let box = null, drag = null;
+const MIN_BOX = 48;
+function drawPad() {
+  const f = src.frames[0], [x, y, w, h] = box, u = f.width / (pad.clientWidth || f.width);
+  pctx.drawImage(f, 0, 0);
+  pctx.fillStyle = 'rgba(0,0,0,.65)'; pctx.beginPath(); pctx.rect(0, 0, f.width, f.height); pctx.rect(x, y, w, h); pctx.fill('evenodd');
+  pctx.strokeStyle = '#ff5c8a'; pctx.lineWidth = 3 * u; pctx.strokeRect(x, y, w, h);
+  pctx.fillStyle = '#fff';
+  for (const [cx, cy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) { pctx.beginPath(); pctx.arc(cx, cy, 8 * u, 0, 7); pctx.fill(); }
+}
+function fit(x, y, w, h) { // keep the box inside the photo and not tiny
+  const f = src.frames[0];
+  w = clamp(w, Math.min(MIN_BOX, f.width), f.width); h = clamp(h, Math.min(MIN_BOX, f.height), f.height);
+  return [clamp(x, 0, f.width - w), clamp(y, 0, f.height - h), w, h];
+}
+const at = e => { const b = pad.getBoundingClientRect(); return [clamp((e.clientX - b.left) / b.width) * pad.width, clamp((e.clientY - b.top) / b.height) * pad.height]; };
+pad.addEventListener('pointerdown', e => {
+  const [px, py] = at(e), [x, y, w, h] = box, near = 28 * pad.width / pad.clientWidth;
+  const corner = [[x, y, x + w, y + h], [x + w, y, x, y + h], [x, y + h, x + w, y], [x + w, y + h, x, y]].find(c => Math.hypot(px - c[0], py - c[1]) < near);
+  const inside = px > x && px < x + w && py > y && py < y + h;
+  const whole = w >= pad.width - 1 && h >= pad.height - 1;
+  drag = corner ? { anchor: [corner[2], corner[3]] } : inside && !whole ? { move: [px - x, py - y] } : { anchor: [px, py] };
+  pad.setPointerCapture(e.pointerId);
+});
+pad.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const [px, py] = at(e);
+  if (drag.move) box = fit(px - drag.move[0], py - drag.move[1], box[2], box[3]);
+  else {
+    const [ax, ay] = drag.anchor;
+    if (Math.hypot(px - ax, py - ay) < 8) return;
+    box = fit(Math.min(px, ax), Math.min(py, ay), Math.abs(px - ax), Math.abs(py - ay));
+  }
+  drawPad();
+});
+['pointerup', 'pointercancel'].forEach(n => pad.addEventListener(n, () => { drag = null; }));
+pad.addEventListener('keydown', e => {
+  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  const size = { '+': 1, '=': 1, '-': -1 }[e.key];
+  if (!move && !size) return;
+  e.preventDefault();
+  const step = pad.width * .03, [x, y, w, h] = box;
+  box = move ? fit(x + move[0] * step, y + move[1] * step, w, h) : fit(x - size * step / 2, y - size * step * h / w / 2, w + size * step, h + size * step * h / w);
+  drawPad();
+});
+$('#area').addEventListener('click', () => {
+  if (!src || busy) return;
+  pad.width = src.frames[0].width; pad.height = src.frames[0].height;
+  box = [...src.area]; dlg.showModal(); drawPad();
+});
+async function useArea(area) {
+  dlg.close();
+  const s = { ...src, area }, mine = ++job;
+  setButtons(false); say('Looking for eyes…');
+  await analyse(s);
+  if (mine === job) show(s);
+}
+$('#use').addEventListener('click', () => useArea(box));
+$('#whole').addEventListener('click', () => useArea([0, 0, src.frames[0].width, src.frames[0].height]));
+$('#cancel').addEventListener('click', () => dlg.close());
+
 /* ---------- sampling ---------- */
 const sampler = canvas(COLS, 171), sctx = sampler.getContext('2d', { willReadFrequently: true });
-function crop(c, aspect) { // cover-crop rectangle, kept around the focus point
-  let w = c.width, h = w * aspect;
-  if (h > c.height) { h = c.height; w = h / aspect; }
-  const [fx, fy] = src.focus;
-  return [clamp(fx - w / 2, 0, c.width - w), clamp(fy - h / 2, 0, c.height - h), w, h];
+const soft = canvas(16, 16), softctx = soft.getContext('2d');
+function placing(H) { // where the chosen area sits inside a W x H frame
+  const [ax, ay, aw, ah] = src.area, k = Math.min(W / aw, H / ah);
+  return { k, x: (W - aw * k) / 2, y: (H - ah * k) / 2, w: aw * k, h: ah * k };
 }
-let levels = null, cam = null;
+function compose(img, H, rows, view) { // view = camera rectangle in frame pixels
+  const [ax, ay, aw, ah] = src.area, p = placing(H), [vx, vy, vw, vh] = view;
+  sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.clearRect(0, 0, COLS, rows);
+  const sx = COLS / vw, sy = (H / PITCH) / vh;
+  sctx.setTransform(sx, 0, 0, sy, -vx * sx, -vy * sy);
+  if (p.w < W - 1 || p.h < H - 1) {
+    soft.width = 16; soft.height = Math.max(1, Math.round(16 * H / W));
+    const c = Math.max(soft.width / aw, soft.height / ah);
+    softctx.drawImage(img, ax, ay, aw, ah, (soft.width - aw * c) / 2, (soft.height - ah * c) / 2, aw * c, ah * c);
+    sctx.drawImage(soft, 0, 0, W, H);
+    sctx.fillStyle = 'rgba(0,0,0,.62)'; sctx.fillRect(0, 0, W, H);
+  }
+  sctx.drawImage(img, ax, ay, aw, ah, p.x, p.y, p.w, p.h);
+  return sctx.getImageData(0, 0, COLS, rows).data;
+}
+let levels = null, cam = null, version = 0;
 function autoLevels(data) {
   const hist = new Array(256).fill(0);
   for (let i = 0; i < data.length; i += 4) hist[(data[i] * 54 + data[i + 1] * 183 + data[i + 2] * 19) >> 8]++;
@@ -175,7 +286,7 @@ function autoLevels(data) {
   while (lo < 255 && (a += hist[lo]) < n * .02) lo++;
   a = 0;
   while (hi > 0 && (a += hist[hi]) < n * .02) hi--;
-  return [lo, Math.max(hi, lo + 40)];
+  return [lo, Math.max(hi, lo + 96)];
 }
 const BLINKS = [.55, 4.4, 5.9, 6.2];
 function sourceAt(t) {
@@ -199,19 +310,24 @@ function render(ctx, H, t) {
   ctx.fillStyle = st.bg; ctx.fillRect(0, 0, W, H);
   let data = null, z = 1;
   if (src) {
-    const r = crop(src.frames[0], H / W), tall = H / PITCH;
     if (sampler.height !== rows) sampler.height = rows;
-    const sample = q => { sctx.clearRect(0, 0, COLS, rows); sctx.drawImage(q[0], q[1], q[2], q[3], q[4], 0, 0, COLS, tall); return sctx.getImageData(0, 0, COLS, rows).data; };
-    const key = `${H}|${job}`;
-    if (!levels || levels.key !== key) levels = { key, v: autoLevels(sample([src.frames[0], ...r])) };
+    const place = placing(H), key = `${H}|${version}`;
+    if (!levels || levels.key !== key) {
+      const all = compose(src.frames[0], H, rows, [0, 0, W, H]);
+      // level on the picture itself, not the dim surround
+      const a = Math.ceil(place.x / PITCH), b = Math.ceil(place.y / PITCH);
+      const inner = sctx.getImageData(a, b, Math.max(1, Math.floor(place.w / PITCH)), Math.max(1, Math.floor(place.h / PITCH))).data;
+      levels = { key, v: autoLevels(inner.length ? inner : all) };
+    }
     // camera: hold close on the eyes, then pull back to the whole picture
-    const close = src.span ? clamp(r[2] / (src.span * 1.45), 1.5, 4.5) : 2.6;
+    const fx = place.x + (src.focus[0] - src.area[0]) * place.k, fy = place.y + (src.focus[1] - src.area[1]) * place.k;
+    const close = src.span ? clamp(W / (src.span * place.k * 1.45), 1.5, 6) : 2.6;
     if ($('#zoom').checked) z = Math.pow(close, 1 - ease(clamp((t - 1.2) / 2.8)));
-    const k = close > 1 ? (z - 1) / (close - 1) : 0, w = r[2] / z, h = r[3] / z;
-    const cx = clamp(r[0] + r[2] / 2 + (src.focus[0] - r[0] - r[2] / 2) * k, r[0] + w / 2, r[0] + r[2] - w / 2);
-    const cy = clamp(r[1] + r[3] / 2 + (src.focus[1] - r[1] - r[3] / 2) * k, r[1] + h / 2, r[1] + r[3] - h / 2);
+    const k = (z - 1) / (close - 1), w = W / z, h = H / z;
+    const cx = clamp(W / 2 + (fx - W / 2) * k, w / 2, W - w / 2);
+    const cy = clamp(H / 2 + (fy - H / 2) * k, h / 2, H - h / 2);
     cam = [cx - w / 2, cy - h / 2, w, h];
-    data = sample([sourceAt(t), ...cam]);
+    data = compose(sourceAt(t), H, rows, cam);
   }
   const p = PITCH, ox = 0, oy = 0;
   const sway = src && src.type === 'image' && !src.face;
@@ -280,7 +396,7 @@ function loop(now) {
 }
 
 /* ---------- export ---------- */
-function setButtons(on) { $('#save').disabled = $('#still').disabled = !on; }
+function setButtons(on) { $('#save').disabled = $('#still').disabled = $('#area').disabled = !on; }
 function lock(on) {
   busy = on;
   document.querySelectorAll('.panel input').forEach(e => { e.disabled = on; });
@@ -363,11 +479,12 @@ $('#file').addEventListener('change', e => { load(e.target.files[0]); e.target.v
 document.querySelectorAll('#styles input,#shapes input,#zoom').forEach(e => e.addEventListener('change', changed));
 $('#note').addEventListener('input', () => { lastFile = null; $('#share').hidden = true; });
 addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); if (!busy) load(e.dataTransfer.files[0]); });
+addEventListener('drop', e => { e.preventDefault(); if (!busy && !dlg.open) load(e.dataTransfer.files[0]); });
 view.addEventListener('click', e => { // tap the picture to choose where the close-up starts
-  if (!src || busy) return;
-  const b = view.getBoundingClientRect(), r = cam;
-  src.focus = [r[0] + (e.clientX - b.left) / b.width * r[2], r[1] + (e.clientY - b.top) / b.height * r[3]];
+  if (!src || busy || !cam) return;
+  const b = view.getBoundingClientRect(), p = placing(view.height), [ax, ay, aw, ah] = src.area;
+  const fx = cam[0] + (e.clientX - b.left) / b.width * cam[2], fy = cam[1] + (e.clientY - b.top) / b.height * cam[3];
+  src.focus = [clamp(ax + (fx - p.x) / p.k, ax, ax + aw), clamp(ay + (fy - p.y) / p.k, ay, ay + ah)];
   changed();
 });
 requestAnimationFrame(loop);

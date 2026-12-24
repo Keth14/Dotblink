@@ -6,6 +6,8 @@ Turn a photo or a short clip into a dot-matrix keepsake to send someone you love
 - **Flowers sway.** No face in the photo? It moves in a breeze.
 - **Clips keep their own motion** (first 5 seconds, no sound).
 - **Pull back** from a close-up of their eyes to the whole picture.
+- **Any photo size** fits the frame; a soft blurred copy fills spare space.
+- **Choose area** to keep just part of the picture.
 - **Your line** appears at the end.
 - Save as MP4 (1080px: story, post or square) or PNG.
 
