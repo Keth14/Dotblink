@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Dotblink — turn a photo into a blinking love note</title>
+<meta name="description" content="Make a dot-matrix animation from a photo or short clip: eyes blink, flowers sway, the camera pulls back. Runs entirely on your device.">
+<meta property="og:title" content="Dotblink">
+<meta property="og:description" content="A photo that blinks back. Made of dots.">
+<meta name="theme-color" content="#12070d">
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>dot<span>blink</span></h1>
+    <p>A photo that blinks back.</p>
+  </header>
+  <div class="stage">
+    <canvas id="view" width="1080" height="1920" role="img" aria-label="Dot animation preview"></canvas>
+  </div>
+  <section class="panel" aria-label="Controls">
+    <label class="pick"><input id="file" type="file" accept="image/*,video/*"><span>Choose a photo or clip</span></label>
+    <p id="status" role="status" aria-live="polite"></p>
+    <label class="field">Your line to them
+      <input id="note" type="text" maxlength="60" autocomplete="off" placeholder="still my favourite view">
+    </label>
+    <fieldset id="styles"><legend>Light</legend>
+      <label><input type="radio" name="style" value="rose" checked><span>Rose</span></label>
+      <label><input type="radio" name="style" value="mono"><span>Silver</span></label>
+      <label><input type="radio" name="style" value="ember"><span>Candle</span></label>
+      <label><input type="radio" name="style" value="true"><span>True colour</span></label>
+    </fieldset>
+    <fieldset id="shapes"><legend>Shape</legend>
+      <label><input type="radio" name="shape" value="1920" checked><span>Story</span></label>
+      <label><input type="radio" name="shape" value="1350"><span>Post</span></label>
+      <label><input type="radio" name="shape" value="1080"><span>Square</span></label>
+    </fieldset>
+    <label class="check"><input id="zoom" type="checkbox" checked><span>Pull back from close-up</span></label>
+    <div class="actions">
+      <button id="save" disabled>Save video</button>
+      <button id="still" disabled>Save picture</button>
+      <button id="share" hidden>Send it</button>
+    </div>
+  </section>
+  <footer>Your photos never leave this device. <a href="privacy.html">Privacy</a></footer>
+</main>
+<script src="vendor/mp4-muxer.js"></script>
+<script src="vendor/face_mesh/face_mesh.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
