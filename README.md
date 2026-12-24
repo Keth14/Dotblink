@@ -6,12 +6,12 @@ Turn a photo or a short clip into a dot-matrix keepsake to send someone you love
 
 - **Eyes blink.** A still photo of a face blinks back (face landmarks, on device).
 - **Flowers move in a breeze**, with petals falling.
-- **Subject lifts off the background**, dots swirl in, glow, and your line assembles from dots.
+- **Subject lifts off the background** and glows, as the dots swirl in from the dark.
 - **Clips keep their own motion** (first 5 seconds, no sound).
 - **Pull back** from a close-up of their eyes to the whole picture.
 - **Any photo size** fits the frame; a soft blurred copy fills spare space.
 - **Choose area** to keep just part of the picture.
-- **Your line** appears at the end.
+- **Your line** assembles from the dots at the end.
 - Save as MP4 (1080px: story, post or square) or PNG.
 
 Nothing is uploaded.
@@ -26,4 +26,4 @@ Blinks work best on clear, front-facing faces; glasses or tilted heads can look 
 
 ## Credits
 
-[MediaPipe Face Mesh](https://github.com/google-ai-edge/mediapipe) (Apache-2.0), [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), Doto and Space Grotesk fonts (OFL). App code: MIT.
+[MediaPipe Face Mesh](https://github.com/google-ai-edge/mediapipe) and Selfie Segmentation (Apache-2.0), [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), Doto and Space Grotesk fonts (OFL). App code: MIT.
