@@ -1,5 +1,7 @@
 # Dotblink
 
+**Try it: https://keth14.github.io/Dotblink/**
+
 Turn a photo or a short clip into a dot-matrix keepsake to send someone you love.
 
 - **Eyes blink.** A still photo of a face blinks back (face landmarks, on device).
@@ -12,13 +14,11 @@ Turn a photo or a short clip into a dot-matrix keepsake to send someone you love
 - **Your line** appears at the end.
 - Save as MP4 (1080px: story, post or square) or PNG.
 
-Nothing is uploaded. No build step, no server, no accounts.
+Nothing is uploaded.
 
 ## Run
 
-    python3 -m http.server
-
-Open http://localhost:8000. Any static host works (GitHub Pages: deploy from the `main` branch, root).
+The live link above works on any phone or laptop. It is a static site: no build step, no server, no accounts.
 
 ## Limits
 
