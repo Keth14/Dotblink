@@ -1,13 +1,13 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const view = $('#view'), vctx = view.getContext('2d');
-const W = 1080, COLS = 96, PITCH = W / COLS;
-const MAX_SIDE = 1080, PHOTO_SIDE = 2048, CLIP_MAX = 5, CLIP_FPS = 20, PHOTO_LEN = 7;
-const STYLES = {
-  rose: { bg: '#0d0309', lo: [255, 70, 130], hi: [255, 236, 242] },
-  mono: { bg: '#050507', lo: [130, 135, 150], hi: [255, 255, 255] },
-  ember: { bg: '#0c0602', lo: [230, 100, 30], hi: [255, 240, 200] },
-  true: { bg: '#070507' }
+const W = 1080, COLS = 90, PITCH = W / COLS;
+const MAX_SIDE = 1080, PHOTO_SIDE = 2048, CLIP_MAX = 5, CLIP_FPS = 20, PHOTO_LEN = 8.5;
+const STYLES = { // shadow, middle, highlight, backdrop dots
+  rose: { bg: '#07020a', c: [[70, 6, 52], [255, 38, 112], [255, 236, 224]], back: [92, 34, 120] },
+  mono: { bg: '#030306', c: [[34, 40, 66], [138, 156, 204], [255, 255, 255]], back: [46, 58, 100] },
+  ember: { bg: '#090301', c: [[80, 14, 4], [255, 112, 16], [255, 244, 196]], back: [110, 40, 20] },
+  true: { bg: '#050306', back: [52, 40, 70] }
 };
 let src = null;          // {type, frames[], blink[], face, focus, len}
 let start = performance.now(), busy = false, job = 0, lastFile = null;
@@ -71,6 +71,54 @@ async function findFace(c) {
     await Promise.race([send, new Promise((_, r) => setTimeout(() => r(new Error('slow')), 25000))]);
     return (meshResult?.multiFaceLandmarks || []).map(l => l.map(p => [p.x * c.width, p.y * c.height]));
   } catch (e) { console.warn('face model unavailable', e); mesh = null; return []; }
+}
+let seg = null, segResult = null;
+async function personMask(c) {
+  try {
+    if (!seg) {
+      seg = new SelfieSegmentation({ locateFile: f => `vendor/selfie/${f}` });
+      seg.setOptions({ modelSelection: 0, selfieMode: false });
+      seg.onResults(r => { segResult = r; });
+    }
+    segResult = null;
+    await Promise.race([seg.send({ image: c }), new Promise((_, r) => setTimeout(() => r(new Error('slow')), 20000))]);
+    if (!segResult) return null;
+    const m = canvas(c.width, c.height);
+    m.getContext('2d', { willReadFrequently: true }).drawImage(segResult.segmentationMask, 0, 0, m.width, m.height);
+    return m;
+  } catch (e) { console.warn('cut-out model unavailable', e); seg = null; return null; }
+}
+const coverage = m => {
+  const d = m.getContext('2d').getImageData(0, 0, m.width, m.height).data;
+  let n = 0;
+  for (let i = 3; i < d.length; i += 4) n += d[i] > 127;
+  return n / (d.length / 4);
+};
+// No person: whatever differs from the colours round the edge is the subject.
+function standOut(c) {
+  const k = 160 / Math.max(c.width, c.height);
+  const m = canvas(Math.max(8, Math.round(c.width * k)), Math.max(8, Math.round(c.height * k))), g = m.getContext('2d', { willReadFrequently: true });
+  g.drawImage(c, 0, 0, m.width, m.height);
+  const img = g.getImageData(0, 0, m.width, m.height), d = img.data, edge = [];
+  for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++)
+    if (x < 2 || y < 2 || x > m.width - 3 || y > m.height - 3) edge.push((y * m.width + x) * 4);
+  const refs = edge.filter((_, i) => i % Math.ceil(edge.length / 48) === 0).map(i => [d[i], d[i + 1], d[i + 2]]);
+  for (let i = 0; i < d.length; i += 4) {
+    let best = 1e9;
+    for (const [r, gr, b] of refs) best = Math.min(best, Math.abs(d[i] - r) + Math.abs(d[i + 1] - gr) + Math.abs(d[i + 2] - b));
+    d[i + 3] = clamp((best - 45) / 45) * 255;
+  }
+  g.putImageData(img, 0, 0);
+  const share = coverage(m);
+  return share > .03 && share < .85 ? m : null;
+}
+async function cutOut(c, person) { // the person model is only trusted once a face is seen
+  const k = Math.min(1, 512 / Math.max(c.width, c.height));
+  const small = canvas(Math.max(1, Math.round(c.width * k)), Math.max(1, Math.round(c.height * k)));
+  small.getContext('2d').drawImage(c, 0, 0, small.width, small.height);
+  const m = person ? await personMask(small) : null;
+  if (m) { const share = coverage(m); if (share > .06 && share < .96) return m; }
+  return standOut(small);
 }
 const EYES = [
   { up: [33, 246, 161, 160, 159, 158, 157, 173, 133], down: [33, 7, 163, 144, 145, 153, 154, 155, 133] },
@@ -157,6 +205,13 @@ async function analyse(s) {
   part.getContext('2d').drawImage(s.frames[0], ax, ay, aw, ah, 0, 0, aw, ah);
   const faces = (await searchFace(part)).map(f => f.map(([x, y]) => [x + ax, y + ay]));
   s.face = faces.length > 0; s.blink = null; s.span = 0;
+  s.masks = [];
+  for (let i = 0; i < s.frames.length; i++) {
+    const piece = canvas(aw, ah);
+    piece.getContext('2d').drawImage(s.frames[i], ax, ay, aw, ah, 0, 0, aw, ah);
+    s.masks.push(await cutOut(piece, s.face));
+    if (i % 10 === 9) say(`Lifting them off the background ${Math.round(i / s.frames.length * 100)}%`);
+  }
   if (s.face) {
     const big = faces.reduce((a, b) => Math.abs(b[263][0] - b[33][0]) > Math.abs(a[263][0] - a[33][0]) ? b : a);
     s.focus = [(big[33][0] + big[263][0]) / 2, (big[33][1] + big[263][1]) / 2];
@@ -168,7 +223,7 @@ async function analyse(s) {
   }
 }
 const found = s => s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
-  : s.face ? 'Found their eyes. Watch them blink.' : 'No face found, so it sways in a breeze.';
+  : s.face ? 'Found their eyes. Watch them blink.' : 'No face found, so it moves in a breeze.';
 function show(s) {
   src = s; cam = null; version++; lastFile = null; $('#share').hidden = true;
   start = performance.now(); setButtons(true); say(found(s));
@@ -257,25 +312,26 @@ $('#whole').addEventListener('click', () => useArea([0, 0, src.frames[0].width, 
 $('#cancel').addEventListener('click', () => dlg.close());
 
 /* ---------- sampling ---------- */
-const sampler = canvas(COLS, 171), sctx = sampler.getContext('2d', { willReadFrequently: true });
+const sampler = canvas(COLS, 160), sctx = sampler.getContext('2d', { willReadFrequently: true });
 const soft = canvas(16, 16), softctx = soft.getContext('2d');
 function placing(H) { // where the chosen area sits inside a W x H frame
   const [ax, ay, aw, ah] = src.area, k = Math.min(W / aw, H / ah);
   return { k, x: (W - aw * k) / 2, y: (H - ah * k) / 2, w: aw * k, h: ah * k };
 }
-function compose(img, H, rows, view) { // view = camera rectangle in frame pixels
+function compose(img, H, rows, view, isMask) { // view = camera rectangle in frame pixels
   const [ax, ay, aw, ah] = src.area, p = placing(H), [vx, vy, vw, vh] = view;
   sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.clearRect(0, 0, COLS, rows);
   const sx = COLS / vw, sy = (H / PITCH) / vh;
   sctx.setTransform(sx, 0, 0, sy, -vx * sx, -vy * sy);
-  if (p.w < W - 1 || p.h < H - 1) {
+  if (isMask) sctx.drawImage(img, p.x, p.y, p.w, p.h);
+  else if (p.w < W - 1 || p.h < H - 1) {
     soft.width = 16; soft.height = Math.max(1, Math.round(16 * H / W));
     const c = Math.max(soft.width / aw, soft.height / ah);
     softctx.drawImage(img, ax, ay, aw, ah, (soft.width - aw * c) / 2, (soft.height - ah * c) / 2, aw * c, ah * c);
     sctx.drawImage(soft, 0, 0, W, H);
     sctx.fillStyle = 'rgba(0,0,0,.62)'; sctx.fillRect(0, 0, W, H);
   }
-  sctx.drawImage(img, ax, ay, aw, ah, p.x, p.y, p.w, p.h);
+  if (!isMask) sctx.drawImage(img, ax, ay, aw, ah, p.x, p.y, p.w, p.h);
   return sctx.getImageData(0, 0, COLS, rows).data;
 }
 let levels = null, cam = null, version = 0;
@@ -288,7 +344,7 @@ function autoLevels(data) {
   while (hi > 0 && (a += hist[hi]) < n * .02) hi--;
   return [lo, Math.max(hi, lo + 96)];
 }
-const BLINKS = [.55, 4.4, 5.9, 6.2];
+const BLINKS = [2.2, 5.3, 6.9, 7.15];
 function sourceAt(t) {
   if (src.type === 'video') return src.frames[Math.floor(t * CLIP_FPS) % src.frames.length];
   if (!src.blink) return src.frames[0];
@@ -296,94 +352,176 @@ function sourceAt(t) {
   for (const b of BLINKS) shut = Math.max(shut, 1 - Math.abs(t - b) / .14);
   return src.blink[Math.round(clamp(shut) * 3)];
 }
-const duration = () => !src ? 7 : src.type === 'image' ? PHOTO_LEN : src.len * Math.max(1, Math.ceil(6 / src.len));
+const duration = () => !src ? 7 : src.type === 'image' ? PHOTO_LEN : src.len * Math.max(1, Math.ceil(8 / src.len));
 
 /* ---------- drawing ---------- */
 function demoCell(x, y, rows, t) { // a dot heart that beats, shown before any upload
   const beat = 1 + .05 * Math.max(0, Math.sin(t * 5)) ** 3;
-  const X = (x - COLS / 2) / (COLS * .34 * beat), Y = -(y - rows * .47) / (COLS * .34 * beat);
+  const X = (x - COLS / 2) / (COLS * .36 * beat), Y = -(y - rows * .47) / (COLS * .36 * beat);
   const f = (X * X + Y * Y - 1) ** 3 - X * X * Y * Y * Y;
-  return f < 0 ? clamp(1.05 - .55 * Math.hypot(X + .45, Y - .55)) : .04;
+  return f < 0 ? clamp(1.05 - .5 * Math.hypot(X + .45, Y - .55)) : -1;
 }
-function render(ctx, H, t) {
-  const st = STYLES[opt('style')], rows = Math.ceil(H / PITCH), len = duration();
-  ctx.fillStyle = st.bg; ctx.fillRect(0, 0, W, H);
-  let data = null, z = 1;
-  if (src) {
-    if (sampler.height !== rows) sampler.height = rows;
-    const place = placing(H), key = `${H}|${version}`;
-    if (!levels || levels.key !== key) {
-      const all = compose(src.frames[0], H, rows, [0, 0, W, H]);
-      // level on the picture itself, not the dim surround
-      const a = Math.ceil(place.x / PITCH), b = Math.ceil(place.y / PITCH);
-      const inner = sctx.getImageData(a, b, Math.max(1, Math.floor(place.w / PITCH)), Math.max(1, Math.floor(place.h / PITCH))).data;
-      levels = { key, v: autoLevels(inner.length ? inner : all) };
-    }
-    // camera: hold close on the eyes, then pull back to the whole picture
-    const fx = place.x + (src.focus[0] - src.area[0]) * place.k, fy = place.y + (src.focus[1] - src.area[1]) * place.k;
-    const close = src.span ? clamp(W / (src.span * place.k * 1.45), 1.5, 6) : 2.6;
-    if ($('#zoom').checked) z = Math.pow(close, 1 - ease(clamp((t - 1.2) / 2.8)));
-    const k = (z - 1) / (close - 1), w = W / z, h = H / z;
-    const cx = clamp(W / 2 + (fx - W / 2) * k, w / 2, W - w / 2);
-    const cy = clamp(H / 2 + (fy - H / 2) * k, h / 2, H - h / 2);
-    cam = [cx - w / 2, cy - h / 2, w, h];
-    data = compose(sourceAt(t), H, rows, cam);
-  }
-  const p = PITCH, ox = 0, oy = 0;
-  const sway = src && src.type === 'image' && !src.face;
-  const x0 = 0, x1 = COLS, y0 = 0, y1 = rows;
-  const buckets = new Map();
-  for (let y = y0; y < y1; y++) {
-    const lean = sway ? Math.sin(t * Math.PI * 2 / 3.5 + y * .045) * 2.6 * z * (1 - y / rows) ** 1.3 : 0;
-    for (let x = x0; x < x1; x++) {
-      let v, rgb = null;
-      if (data) {
-        const sx = clamp(x + lean, 0, COLS - 1), a = Math.floor(sx), b = Math.min(COLS - 1, a + 1), m = sx - a;
-        const i = (y * COLS + a) * 4, j = (y * COLS + b) * 4;
-        const R = data[i] + (data[j] - data[i]) * m, G = data[i + 1] + (data[j + 1] - data[i + 1]) * m, B = data[i + 2] + (data[j + 2] - data[i + 2]) * m;
-        const [lo, hi] = levels.v;
-        v = clamp(((R * 54 + G * 183 + B * 19) / 256 - lo) / (hi - lo)) ** 1.15;
-        if (!st.lo) { const g = 255 / Math.max(R, G, B, 1) * (.55 + .45 * v); rgb = [R * g, G * g, B * g]; }
-      } else v = demoCell(x, y, rows, t);
-      if (sway && v > .6) v *= 1 + .12 * Math.sin(t * 4 + x * 7.3 + y * 3.1);
-      const col = rgb ? rgb.map(n => Math.min(255, Math.round(n / 24) * 24))
-        : (st.lo || STYLES.rose.lo).map((n, q) => Math.round(n + ((st.hi || STYLES.rose.hi)[q] - n) * Math.round(v * 20) / 20));
-      const key = col.join(',');
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(ox + (x + .5) * p, oy + (y + .5) * p, p * (.09 + .43 * Math.min(1, v)));
-    }
-  }
+const rand = n => { const v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+const ramp = (c, v) => v < .66 ? mix(c[0], c[1], v / .66) : mix(c[1], c[2], (v - .66) / .34);
+function paint(ctx, buckets) {
   for (const [col, d] of buckets) {
     ctx.fillStyle = `rgb(${col})`; ctx.beginPath();
     for (let i = 0; i < d.length; i += 3) { ctx.moveTo(d[i] + d[i + 2], d[i + 1]); ctx.arc(d[i], d[i + 1], d[i + 2], 0, 7); }
     ctx.fill();
   }
-  drawNote(ctx, H, $('#zoom').checked ? clamp((t - 3.6) / .9) * clamp((len - t) / .3) : 1);
+  buckets.clear();
 }
-function drawNote(ctx, H, alpha) {
-  const text = $('#note').value.trim();
-  if (!text || alpha <= 0) return;
-  ctx.save(); ctx.globalAlpha = alpha;
-  ctx.font = '800 66px Doto, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  const lines = [''];
-  for (let word of text.split(/\s+/)) {
-    const cur = lines[lines.length - 1], next = cur ? `${cur} ${word}` : word;
-    if (ctx.measureText(next).width <= W - 140) lines[lines.length - 1] = next;
-    else {
-      if (cur) lines.push('');
-      for (const ch of word) {
-        if (ctx.measureText(lines[lines.length - 1] + ch).width > W - 140) lines.push('');
-        lines[lines.length - 1] += ch;
+const buckets = new Map();
+function dot(x, y, r, col) {
+  if (r < .4) return;
+  const key = col.map(n => Math.min(255, Math.round(n / 12) * 12)).join(',');
+  let list = buckets.get(key);
+  if (!list) buckets.set(key, list = []);
+  list.push(x, y, r);
+}
+const HEART = ['.#.#.', '#####', '#####', '.###.', '..#..'], PETAL = ['..#..', '.###.', '.###.', '..#..', '..#..'];
+function drift(H, t, falling, col, keep) { // hearts rise for a face, petals fall for flowers
+  for (let i = 0; i < 16; i++) {
+    const speed = 110 + rand(i) * 150, size = 7 + rand(i + 40) * 6;
+    const along = (rand(i + 7) * (H + 200) + t * speed) % (H + 200) - 100;
+    const x = rand(i + 19) * W + Math.sin(t * 1.3 + i * 2.1) * 45, y = falling ? along : H - along;
+    const turn = falling ? t * (1 + rand(i)) + i : 0, co = Math.cos(turn), si = Math.sin(turn);
+    (falling ? PETAL : HEART).forEach((row, r) => [...row].forEach((ch, c) => {
+      if (ch !== '#') return;
+      const u = (c - 2) * size * 1.6, v = (r - 2) * size * 1.6, px = x + u * co - v * si, py = y + u * si + v * co;
+      if (keep(px, py)) dot(px, py, size * .62, col);
+    }));
+  }
+}
+let words = null;
+function wordDots(text, H) {
+  const key = `${text}|${H}|${document.fonts.status}`;
+  if (words && words.key === key) return words;
+  const c = canvas(W, 600), g = c.getContext('2d', { willReadFrequently: true });
+  let size = 116, lines;
+  const wrap = () => {
+    g.font = `800 ${size}px Doto, monospace`;
+    const out = [''];
+    for (const word of text.split(/\s+/)) {
+      const cur = out[out.length - 1], next = cur ? `${cur} ${word}` : word;
+      if (g.measureText(next).width <= W - 100) out[out.length - 1] = next; else if (cur) out.push(word); else out[0] = word;
+    }
+    return out;
+  };
+  for (lines = wrap(); size > 40 && (lines.length > 2 || lines.some(l => g.measureText(l).width > W - 100)); lines = wrap()) size -= 6;
+  g.textAlign = 'center'; g.fillStyle = '#fff';
+  const lh = size * 1.12, total = lines.length * lh, step = Math.max(4.5, size / 18);
+  lines.forEach((l, i) => g.fillText(l, W / 2, size + i * lh));
+  const d = g.getImageData(0, 0, W, 600).data, pts = [];
+  for (let y = 0; y < Math.min(600, total + size * .4); y += step)
+    for (let x = 0; x < W; x += step) if (d[(Math.round(y) * W + Math.round(x)) * 4 + 3] > 120) pts.push([x, H - total - 110 + y]);
+  words = { key, pts, step, top: H - total - 130 };
+  return words;
+}
+const bloom = canvas(135, 240), bctx = bloom.getContext('2d');
+function glow(ctx, H) {
+  if (bloom.height !== H / 8) bloom.height = H / 8;
+  bctx.clearRect(0, 0, 135, H / 8);
+  bctx.drawImage(ctx.canvas, 0, 0, 135, H / 8);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.imageSmoothingQuality = 'high';
+  ctx.globalAlpha = .5; ctx.drawImage(bloom, 0, 0, W, H);
+  ctx.restore();
+}
+function render(ctx, H, t) {
+  const name = opt('style'), st = STYLES[name], rows = Math.ceil(H / PITCH), len = duration(), zoom = $('#zoom').checked;
+  ctx.fillStyle = st.bg; ctx.fillRect(0, 0, W, H);
+  let data = null, mask = null, z = 1, fx = W / 2, fy = H * .45;
+  if (src) {
+    if (sampler.height !== rows) sampler.height = rows;
+    const place = placing(H), key = `${H}|${version}`;
+    if (!levels || levels.key !== key) {
+      const all = compose(src.frames[0], H, rows, [0, 0, W, H]);
+      const a = Math.ceil(place.x / PITCH), b = Math.ceil(place.y / PITCH);
+      const inner = sctx.getImageData(a, b, Math.max(1, Math.floor(place.w / PITCH)), Math.max(1, Math.floor(place.h / PITCH))).data;
+      levels = { key, v: autoLevels(inner.length ? inner : all) };
+    }
+    // camera: hold close on the eyes, then pull back to the whole picture
+    fx = place.x + (src.focus[0] - src.area[0]) * place.k; fy = place.y + (src.focus[1] - src.area[1]) * place.k;
+    const close = src.span ? clamp(W / (src.span * place.k * 1.45), 1.5, 6) : 2.2;
+    if (zoom) z = Math.pow(close, 1 - ease(clamp((t - 2.7) / 2.2)));
+    const k = (z - 1) / (close - 1), w = W / z, h = H / z;
+    const cx = clamp(W / 2 + (fx - W / 2) * k, w / 2, W - w / 2);
+    const cy = clamp(H / 2 + (fy - H / 2) * k, h / 2, H - h / 2);
+    cam = [cx - w / 2, cy - h / 2, w, h];
+    data = compose(sourceAt(t), H, rows, cam);
+    const m = src.masks[src.type === 'video' ? Math.floor(t * CLIP_FPS) % src.frames.length : 0];
+    if (m) mask = compose(m, H, rows, cam, true);
+    fx = (fx - cam[0]) * z; fy = (fy - cam[1]) * z;
+  }
+  const breeze = src && src.type === 'image' && !src.face;
+  // light on each cell, with local contrast so eyes and lips stay crisp
+  const n = COLS * rows, lum = new Float32Array(n);
+  if (data) {
+    const [lo, hi] = levels.v;
+    for (let i = 0; i < n; i++) lum[i] = clamp(((data[i * 4] * 54 + data[i * 4 + 1] * 183 + data[i * 4 + 2] * 19) / 256 - lo) / (hi - lo));
+  }
+  const sweep = (t - 5) / 1.3 * (H + W) - 200; // one pass of light after the pull back
+  const out = t > len - .55 ? ease(clamp((t - (len - .55)) / .55)) : 0;
+  const front = new Uint8Array(n);
+  for (let y = 0; y < rows; y++) {
+    const lean = breeze ? Math.sin(t * 2.1 + y * .03) * 3.2 * z * Math.max(0, 1 - y / rows) ** 1.2 : 0;
+    for (let x = 0; x < COLS; x++) {
+      const i = y * COLS + x, j = y * COLS + clamp(Math.round(x + lean), 0, COLS - 1);
+      let v, m, rgb = null;
+      if (data) {
+        m = mask ? mask[j * 4 + 3] / 255 : 1;
+        const s = m > .5 ? j : i;
+        const soft = (lum[s - (s % COLS > 1 ? 2 : 0)] + lum[s + (s % COLS < COLS - 2 ? 2 : 0)] + lum[s >= 2 * COLS ? s - 2 * COLS : s] + lum[s < n - 2 * COLS ? s + 2 * COLS : s]) / 4;
+        v = clamp(lum[s] + (lum[s] - soft) * .9);
+        v = (v * v * (3 - 2 * v) * .6 + v * .4) ** 1.3;
+        if (!st.c) { const R = data[s * 4], G = data[s * 4 + 1], B = data[s * 4 + 2], mean = (R + G + B) / 3, gain = (60 + 195 * v) / Math.max(mean, 30);
+          rgb = [R, G, B].map(q => clamp((mean + (q - mean) * 1.35) * gain, 0, 255)); }
+      } else { v = demoCell(x, y, rows, t); m = v < 0 ? 0 : 1; v = Math.max(v, 0); }
+      let r, col;
+      if (m > .5) {
+        front[i] = 1;
+        r = PITCH * (.1 + .44 * v); col = rgb || ramp((st.c || STYLES.rose.c), v);
+        const rim = mask && x > 0 && x < COLS - 1 && y > 0 && (mask[(j - 1) * 4 + 3] < 128 || mask[(j + 1) * 4 + 3] < 128 || mask[(j - COLS) * 4 + 3] < 128);
+        if (rim) { r = Math.max(r, PITCH * .34); col = mix(col, (st.c || STYLES.rose.c)[1], .75); }
+      } else { // backdrop: small quiet dots that twinkle
+        const tw = rand(i) > .965 ? .5 + .5 * Math.sin(t * 3 + i) : 0;
+        r = PITCH * (.07 + .09 * v + .14 * tw); col = mix(st.back, [255, 255, 255], tw * .5);
       }
+      const px = (x + .5) * PITCH, py = (y + .5) * PITCH;
+      const shine = Math.max(0, 1 - Math.abs(px + py - sweep) / 130);
+      if (shine && m > .5) { r *= 1 + .25 * shine; col = mix(col, [255, 255, 255], shine * .6); }
+      // dots swirl in from the dark, eyes first; they scatter again before the loop
+      let q = src ? ease(clamp((t - Math.hypot(px - fx, py - fy) / H * .9 - rand(i + 3) * .35) / .9)) : 1;
+      q *= 1 - out;
+      if (q < 1) {
+        const a = rand(i) * 6.283 + (1 - q) * 2.4, far = (150 + rand(i + 1) * 700) * (1 - q);
+        dot(px + Math.cos(a) * far, py + Math.sin(a) * far, r * (.35 + .65 * q), col);
+      } else dot(px, py, r, col);
     }
   }
-  const top = H - 100 - (lines.length - 1) * 84;
-  const g = ctx.createLinearGradient(0, top - 200, 0, H);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.6, 'rgba(0,0,0,.88)');
-  ctx.fillStyle = g; ctx.fillRect(0, top - 200, W, H - top + 200);
-  ctx.fillStyle = '#fff';
-  lines.forEach((l, i) => ctx.fillText(l, W / 2, top + i * 84));
-  ctx.restore();
+  if (src && t > 4.6 && !out) drift(H, t, breeze, (st.c || STYLES.rose.c)[1], (px, py) =>
+    px >= 0 && px < W && py >= 0 && py < H && !front[Math.floor(py / PITCH) * COLS + Math.floor(px / PITCH)]);
+  paint(ctx, buckets);
+  drawNote(ctx, H, t, len, out, zoom);
+  glow(ctx, H);
+}
+function drawNote(ctx, H, t, len, out, zoom) {
+  const text = $('#note').value.trim();
+  if (!text) return;
+  const from = zoom ? 4.9 : 2;
+  if (t < from) return;
+  const { pts, step, top } = wordDots(text, H);
+  const g = ctx.createLinearGradient(0, top - 220, 0, H), a = clamp((t - from) / .8) * (1 - out);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.55, `rgba(0,0,0,${.86 * a})`);
+  ctx.fillStyle = g; ctx.fillRect(0, top - 220, W, H - top + 220);
+  pts.forEach(([x, y], i) => {
+    const q = ease(clamp((t - from - rand(i) * .55 - x / W * .25) / .8)) * (1 - out);
+    if (q <= 0) return;
+    const sx = rand(i + 5) * W, sy = rand(i + 9) * H * .8;
+    dot(sx + (x - sx) * q, sy + (y - sy) * q, step * .56 * (.5 + .5 * q), [255, 244, 240]);
+  });
+  paint(ctx, buckets);
 }
 
 function loop(now) {
@@ -468,7 +606,7 @@ $('#save').addEventListener('click', async () => {
 });
 $('#still').addEventListener('click', () => {
   const H = Number(opt('shape')), c = canvas(W, H);
-  render(c.getContext('2d'), H, duration() - .5);
+  render(c.getContext('2d'), H, duration() - .7);
   c.toBlob(b => { download(new File([b], 'dotblink.png', { type: 'image/png' })); say('Picture saved.'); });
 });
 $('#share').addEventListener('click', () => navigator.share({ files: [lastFile] }).catch(() => {}));

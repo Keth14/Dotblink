@@ -3,7 +3,8 @@
 Turn a photo or a short clip into a dot-matrix keepsake to send someone you love.
 
 - **Eyes blink.** A still photo of a face blinks back (face landmarks, on device).
-- **Flowers sway.** No face in the photo? It moves in a breeze.
+- **Flowers move in a breeze**, with petals falling.
+- **Subject lifts off the background**, dots swirl in, glow, and your line assembles from dots.
 - **Clips keep their own motion** (first 5 seconds, no sound).
 - **Pull back** from a close-up of their eyes to the whole picture.
 - **Any photo size** fits the frame; a soft blurred copy fills spare space.
