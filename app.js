@@ -28,7 +28,7 @@ const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 const say = t => { $('#status').textContent = t; };
-const opt = n => document.querySelector(`input[name=${n}]:checked`).value;
+const opt = n => document.querySelector(`input[name=${n}]:checked`)?.value || 'none';
 
 /* ---------- input ---------- */
 function shrink(el, w, h, max = MAX_SIDE) {
@@ -121,8 +121,11 @@ function standOut(c) {
     d[i + 3] = clamp((best - 45) / 45) * 255;
   }
   g.putImageData(img, 0, 0);
+  // a real subject rarely runs along much of the border; if it does, this is a close-up, so keep everything
+  const a = g.getImageData(0, 0, m.width, m.height).data;
+  const onEdge = edge.filter(i => a[i + 3] > 127).length / edge.length;
   const share = coverage(m);
-  return share > .03 && share < .85 ? m : null;
+  return share > .03 && share < .85 && onEdge < .12 ? m : null;
 }
 async function cutOut(c, person) { // the person model is only trusted once a face is seen
   const k = Math.min(1, 512 / Math.max(c.width, c.height));
@@ -143,6 +146,60 @@ function yAt(line, x) {
   }
   return line[line.length - 1][1];
 }
+// A close-up of one eye has no whole face to find, so look for the iris: a dark circle surrounded by skin.
+function findIris(c) {
+  const k = 200 / Math.max(c.width, c.height), w = Math.round(c.width * k), h = Math.round(c.height * k);
+  if (w < 60 || h < 60) return null;
+  const s = canvas(w, h), g = s.getContext('2d', { willReadFrequently: true });
+  g.filter = 'blur(1px)'; g.drawImage(c, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, L = new Float32Array(w * h);
+  let skin = 0;
+  for (let i = 0; i < w * h; i++) {
+    const [r, gr, b] = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]];
+    L[i] = (r * 54 + gr * 183 + b * 19) / 256;
+    if (r > 60 && gr > r * .55 && gr < r * .93 && b > gr * .6 && b < gr * 1.02) skin++;
+  }
+  if (skin < w * h * .35) return null;
+  const px = (x, y) => clamp(Math.round(y), 0, h - 1) * w + clamp(Math.round(x), 0, w - 1);
+  // only the sides of the circle are tested: eyelids usually hide its top and bottom
+  const arc = [];
+  for (let a = -35; a <= 51; a += 8.5) for (const side of [0, 180]) arc.push([Math.cos((a + side) * Math.PI / 180), Math.sin((a + side) * Math.PI / 180)]);
+  let best = null;
+  for (let r = 7; r <= Math.round(Math.max(w, h) * .12); r++) {
+    const disc = [];
+    for (let v = -r; v <= r; v++) for (let u = -r; u <= r; u++) if (u * u + v * v <= (r * .85) ** 2) disc.push([u, v]);
+    for (let y = Math.round(h * .2); y < h * .8; y++) for (let x = Math.round(w * .15); x < w * .85; x++) {
+      if (L[y * w + x] > 160) continue;
+      let dark = 0, sum = 0;
+      for (const [u, v] of disc) { const l = L[px(x + u, y + v)]; sum += l; if (l < 100) dark++; }
+      if (dark < disc.length * .8) continue;
+      let edge = 0, hits = 0; const white = [0, 0], seen = [0, 0];
+      for (const [u, v] of arc) {
+        const step = L[px(x + u * (r + 2), y + v * (r + 2))] - L[px(x + u * (r - 2), y + v * (r - 2))];
+        edge += clamp(step, -60, 60); if (step > 12) hits++;
+        // the white of the eye sits beside the iris: bright-ish and much less coloured than skin
+        const i = px(x + u * r * 1.4, y + v * r * 1.4), p = i * 4, side = u > 0 ? 0 : 1;
+        const max = Math.max(d[p], d[p + 1], d[p + 2]), min = Math.min(d[p], d[p + 1], d[p + 2]);
+        seen[side]++; if ((max - min) / (max + 1) < .3 && L[i] > 90) white[side]++;
+      }
+      const sclera = Math.max(white[0] / seen[0], white[1] / seen[1]);
+      if (hits < arc.length * .75 || sclera < .6) continue;
+      const score = edge / arc.length + 60 * hits / arc.length + 40 * sclera - sum / disc.length * .2;
+      if (!best || score > best.score) best = { score, x, y, r };
+    }
+  }
+  return best && best.score > 90 ? { x: best.x / k, y: best.y / k, r: best.r / k } : null;
+}
+// lid lines placed around the iris, in the same shape blinkFrame uses for a full face
+function lids({ x, y, r: found }) {
+  const r = found * 1.25; // the edge search tends to land just inside the true rim
+  const line = pts => pts.map(([u, v]) => [x + u * r, y + v * r]);
+  return {
+    smooth: r,
+    up: line([[-2.3, .25], [-1.5, -.45], [-.7, -.82], [0, -.92], [.7, -.82], [1.6, -.45], [2.7, .45]]),
+    down: line([[-2.3, .25], [-1.5, .65], [-.7, .95], [0, 1.02], [.7, .98], [1.6, .85], [2.7, .45]])
+  };
+}
 // Pull the skin above each eye down over it. t: 0 open, 1 shut.
 function blinkFrame(base, faces, t) {
   const out = canvas(base.width, base.height), o = out.getContext('2d', { willReadFrequently: true });
@@ -150,9 +207,10 @@ function blinkFrame(base, faces, t) {
   const from = base.getContext('2d').getImageData(0, 0, base.width, base.height);
   const to = o.getImageData(0, 0, base.width, base.height);
   const W0 = base.width, H0 = base.height;
-  for (const face of faces) for (const eye of EYES) {
-    const up = eye.up.map(i => face[i]).sort((a, b) => a[0] - b[0]);
-    const down = eye.down.map(i => face[i]).sort((a, b) => a[0] - b[0]);
+  const byX = pts => [...pts].sort((a, b) => a[0] - b[0]);
+  const eyes = faces.flatMap(f => f.up ? [f] : EYES.map(e => ({ up: e.up.map(i => f[i]), down: e.down.map(i => f[i]) })));
+  for (const eye of eyes) {
+    const up = byX(eye.up), down = byX(eye.down);
     const x0 = up[0][0], x1 = up[up.length - 1][0], width = x1 - x0;
     if (width < 6) continue;
     const open = Math.max(...up.map(p => yAt(down, p[0]) - p[1]));
@@ -162,6 +220,30 @@ function blinkFrame(base, faces, t) {
       const brow = top - Math.max(open, width * .22) * edge - 1;
       const lid = top + (bot - top) * t;
       const lash = Math.max(1, width * .035) * edge;
+      if (eye.smooth) { // one eye filling the frame: paint a clean lid, since stretching its creases bends them
+        if (t <= 0) continue;
+        const r = eye.smooth, a = top - r * .45 * edge, z = bot + r * .3 * edge, edgeY = a + (z - a) * t;
+        // one skin tone from the band between brow and eye, shaded like a rounded lid
+        if (!eye.tone) {
+          const cx = (up[0][0] + x1) / 2, mid = Math.round(yAt(up, cx) - r * .75), px = [];
+          for (let yy = mid - 30; yy <= mid + 30; yy += 6) for (let xx = cx - r; xx <= cx + r; xx += 8) {
+            const p = (clamp(yy, 0, H0 - 1) * W0 + clamp(Math.round(xx), 0, W0 - 1)) * 4;
+            px.push([from.data[p], from.data[p + 1], from.data[p + 2]]);
+          }
+          px.sort((m, n) => (m[0] + m[1] + m[2]) - (n[0] + n[1] + n[2]));
+          eye.tone = px[Math.floor(px.length * .6)];
+        }
+        const across = (x - x0) / width;
+        for (let y = Math.max(0, Math.floor(a)); y <= Math.min(H0 - 1, Math.ceil(edgeY + lash * 2.5)); y++) {
+          const d = (y * W0 + x) * 4, f = clamp((y - a) / ((z - a) || 1)), grain = (rand(x * 7 + y * 131) - .5) * 30;
+          const crease = Math.max(0, 1 - Math.abs(f - .2) / .09) * edge;
+          const shade = 1.12 + .22 * Math.sin(f * Math.PI) - .2 * f - .4 * clamp((across - .55) * 2) - .35 * crease;
+          const blend = clamp((y - a) / (r * .35)) * clamp(edge * 2.5);
+          if (y <= edgeY) for (let k = 0; k < 3; k++) to.data[d + k] = from.data[d + k] * (1 - blend) + (eye.tone[k] * shade + grain) * blend;
+          if (Math.abs(y - edgeY) <= lash * 1.6) for (let k = 0; k < 3; k++) to.data[d + k] *= 1 - .75 * t;
+        }
+        continue;
+      }
       for (let y = Math.max(0, Math.floor(brow)); y <= Math.min(H0 - 1, Math.ceil(lid + lash)); y++) {
         const d = (y * W0 + x) * 4;
         if (y <= lid) {
@@ -216,7 +298,7 @@ async function analyse(s) {
   const part = canvas(aw, ah);
   part.getContext('2d').drawImage(s.frames[0], ax, ay, aw, ah, 0, 0, aw, ah);
   const faces = (await searchFace(part)).map(f => f.map(([x, y]) => [x + ax, y + ay]));
-  s.face = faces.length > 0; s.blink = null; s.span = 0; s.eyes = null;
+  s.face = faces.length > 0; s.blink = null; s.span = 0; s.eyes = null; s.iris = null;
   s.masks = [];
   for (let i = 0; i < s.frames.length; i++) {
     const piece = canvas(aw, ah);
@@ -230,12 +312,17 @@ async function analyse(s) {
     s.span = Math.hypot(big[263][0] - big[33][0], big[263][1] - big[33][1]);
     s.eyes = [[33, 133], [362, 263]].map(([i, j]) => [(big[i][0] + big[j][0]) / 2, (big[i][1] + big[j][1]) / 2]);
     if (s.type === 'image') s.blink = [0, .35, .7, 1].map(t => t ? blinkFrame(s.frames[0], faces, t) : s.frames[0]);
+  } else if (s.type === 'image' && (s.iris = findIris(part))) {
+    const eye = { x: s.iris.x + ax, y: s.iris.y + ay, r: s.iris.r };
+    s.face = true; s.focus = [eye.x, eye.y]; s.span = eye.r * 7; s.iris = eye; s.eyes = [[eye.x - eye.r * .3, eye.y - eye.r * .3]];
+    s.masks = [null]; // the whole close-up is the subject
+    s.blink = [0, .35, .7, 1].map(t => t ? blinkFrame(s.frames[0], [lids(eye)], t) : s.frames[0]);
   } else {
     const [x, y] = detailCentre(part);
     s.focus = [ax + x, ay + y];
   }
 }
-const found = s => s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
+const found = s => s.iris ? 'Found the eye. Watch it blink.' : s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
   : s.face ? 'Found their eyes. Watch them blink.' : 'No face found, so it moves in a breeze.';
 function show(s) {
   src = s; loading = false; cam = null; version++; lastFile = null; $('#share').hidden = true;
@@ -557,6 +644,11 @@ function render(ctx, H, t) {
     if (m) mask = compose(m, H, rows, cam, true);
     fx = (fx - cam[0]) * z; fy = (fy - cam[1]) * z;
   }
+  let eyeAt = null; // the iris on screen: x, y, radius
+  if (place && src.iris) {
+    const [ex, ey] = toView(inFrame([src.iris.x, src.iris.y], place));
+    eyeAt = [ex, ey, src.iris.r * 1.2 * place.k * W / cam[2]];
+  }
   const breeze = src && src.type === 'image' && !src.face;
   // light on each cell, with local contrast so eyes and lips stay crisp
   const n = COLS * rows, lum = new Float32Array(n);
@@ -564,8 +656,9 @@ function render(ctx, H, t) {
     const [lo, hi] = levels.v;
     for (let i = 0; i < n; i++) lum[i] = clamp(((data[i * 4] * 54 + data[i * 4 + 1] * 183 + data[i * 4 + 2] * 19) / 256 - lo) / (hi - lo));
   }
-  const sweep = (t - 5) / 1.3 * (H + W) - 200; // one pass of light after the pull back
-  const out = t > len - .55 ? ease(clamp((t - (len - .55)) / .55)) : 0;
+  const plain = opt('fx') === 'none';
+  const sweep = plain ? -999 : (t - 5) / 1.3 * (H + W) - 200; // one pass of light after the pull back
+  const out = !plain && t > len - .55 ? ease(clamp((t - (len - .55)) / .55)) : 0;
   const front = new Uint8Array(n);
   for (let y = 0; y < rows; y++) {
     const lean = breeze ? Math.sin(t * 2.1 + y * .03) * 3.2 * z * Math.max(0, 1 - y / rows) ** 1.2 : 0;
@@ -577,10 +670,19 @@ function render(ctx, H, t) {
         const s = m > .5 ? j : i;
         const soft = (lum[s - (s % COLS > 1 ? 2 : 0)] + lum[s + (s % COLS < COLS - 2 ? 2 : 0)] + lum[s >= 2 * COLS ? s - 2 * COLS : s] + lum[s < n - 2 * COLS ? s + 2 * COLS : s]) / 4;
         v = clamp(lum[s] + (lum[s] - soft) * .9);
-        v = (v * v * (3 - 2 * v) * .6 + v * .4) ** 1.3;
+        v = (v * v * (3 - 2 * v) * .6 + v * .4) ** (src.iris ? 1.5 : 1.3);
         if (!st.c) { const R = data[s * 4], G = data[s * 4 + 1], B = data[s * 4 + 2], mean = (R + G + B) / 3, gain = (60 + 195 * v) / Math.max(mean, 30);
           rgb = [R, G, B].map(q => clamp((mean + (q - mean) * 1.35) * gain, 0, 255)); }
       } else { v = demoCell(x, y, rows, t); m = v < 0 ? 0 : 1; v = Math.max(v, 0); }
+      if (eyeAt && data) { // inside the iris, stretch its own dim range so it reads as an eye, not a hole
+        const d2 = Math.hypot((x + .5) * PITCH - eyeAt[0], (y + .5) * PITCH - eyeAt[1]) / eyeAt[2];
+        const shut = Math.max(0, ...BLINKS.map(b => 1 - Math.abs(t - b) / .14));
+        if (d2 < 1.2 && shut < .5) {
+          const raw = (data[i * 4] * 54 + data[i * 4 + 1] * 183 + data[i * 4 + 2] * 19) / 65536;
+          v = d2 < .38 ? 0 : d2 < 1 ? clamp(.28 + raw * 1.5) : .04;
+          if (Math.hypot((x + .5) * PITCH - eyeAt[0] + eyeAt[2] * .35, (y + .5) * PITCH - eyeAt[1] + eyeAt[2] * .35) < Math.max(PITCH, eyeAt[2] * .17)) v = 1;
+        }
+      }
       let r, col;
       if (m > .5) {
         front[i] = 1;
@@ -597,7 +699,7 @@ function render(ctx, H, t) {
       // dots swirl in from the dark, eyes first; they scatter again before the loop
       const dist = Math.hypot(px - fx, py - fy), fxName = opt('fx');
       const delay = fxName === 'ripple' ? dist / H * 1.9 : fxName === 'stardust' ? rand(i + 3) * 1.6 : dist / H * .9 + rand(i + 3) * .35;
-      let q = place ? ease(clamp((t - delay) / .9)) : 1;
+      let q = place && !plain ? ease(clamp((t - delay) / .9)) : 1;
       q *= 1 - out;
       if (fxName === 'ripple' && place) { // rings of light travelling out from the focus
         const wave = Math.max(0, 1 - Math.abs(dist - ((t * 620) % (H * 1.3))) / 90) * (t < 5 ? 1 : .35);
@@ -612,7 +714,7 @@ function render(ctx, H, t) {
       } else dot(px, py, r, col);
     }
   }
-  if (place && t > 4.6 && !out && !wishes.some(w => ['hearts', 'petals', 'snow'].includes(w))) drift(H, t, breeze, (st.c || STYLES.rose.c)[1], (px, py) =>
+  if (place && !plain && t > 4.6 && !out && !wishes.some(w => ['hearts', 'petals', 'snow'].includes(w))) drift(H, t, breeze, (st.c || STYLES.rose.c)[1], (px, py) =>
     px >= 0 && px < W && py >= 0 && py < H && !front[Math.floor(py / PITCH) * COLS + Math.floor(px / PITCH)]);
   paint(ctx, buckets);
   if (place && opt('fx') === 'stardust' && !out) for (let i = 0; i < 12; i++) if (t > 2.4)
@@ -730,7 +832,12 @@ $('#share').addEventListener('click', () => navigator.share({ files: [lastFile] 
 /* ---------- controls ---------- */
 const changed = () => { lastFile = null; $('#share').hidden = true; start = performance.now(); };
 $('#file').addEventListener('change', e => { load(e.target.files[0]); e.target.value = ''; });
-document.querySelectorAll('#styles input,#shapes input,#fx input,#zoom').forEach(e => e.addEventListener('change', changed));
+let picked = 'swirl'; // tapping the chosen effect again turns effects off
+document.querySelectorAll('#fx input').forEach(e => e.addEventListener('click', () => {
+  if (picked === e.value) { e.checked = false; picked = 'none'; } else picked = e.value;
+  changed();
+}));
+document.querySelectorAll('#styles input,#shapes input,#zoom').forEach(e => e.addEventListener('change', changed));
 $('#wish').addEventListener('input', e => {
   const text = e.target.value.toLowerCase(), hits = WISHES.filter(w => w[1].test(text));
   wishes = hits.map(w => w[0]).slice(0, 3);
