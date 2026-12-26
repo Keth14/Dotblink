@@ -1,7 +1,9 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const view = $('#view'), vctx = view.getContext('2d');
-const W = 1080, COLS = 90, PITCH = W / COLS;
+const W = 1080;
+let COLS = 90, PITCH = W / COLS;
+const setGrid = n => { COLS = n; PITCH = W / n; }; // close-ups of an eye need finer dots than faces do
 const MAX_SIDE = 1080, PHOTO_SIDE = 2048, CLIP_MAX = 5, CLIP_FPS = 20, PHOTO_LEN = 8.5;
 const STYLES = { // shadow, middle, highlight, backdrop dots
   rose: { bg: '#07020a', c: [[70, 6, 52], [255, 38, 112], [255, 236, 224]], back: [92, 34, 120] },
@@ -190,16 +192,6 @@ function findIris(c) {
   }
   return best && best.score > 90 ? { x: best.x / k, y: best.y / k, r: best.r / k } : null;
 }
-// lid lines placed around the iris, in the same shape blinkFrame uses for a full face
-function lids({ x, y, r: found }) {
-  const r = found * 1.25; // the edge search tends to land just inside the true rim
-  const line = pts => pts.map(([u, v]) => [x + u * r, y + v * r]);
-  return {
-    smooth: r,
-    up: line([[-2.3, .25], [-1.5, -.45], [-.7, -.82], [0, -.92], [.7, -.82], [1.6, -.45], [2.7, .45]]),
-    down: line([[-2.3, .25], [-1.5, .65], [-.7, .95], [0, 1.02], [.7, .98], [1.6, .85], [2.7, .45]])
-  };
-}
 // Pull the skin above each eye down over it. t: 0 open, 1 shut.
 function blinkFrame(base, faces, t) {
   const out = canvas(base.width, base.height), o = out.getContext('2d', { willReadFrequently: true });
@@ -220,30 +212,6 @@ function blinkFrame(base, faces, t) {
       const brow = top - Math.max(open, width * .22) * edge - 1;
       const lid = top + (bot - top) * t;
       const lash = Math.max(1, width * .035) * edge;
-      if (eye.smooth) { // one eye filling the frame: paint a clean lid, since stretching its creases bends them
-        if (t <= 0) continue;
-        const r = eye.smooth, a = top - r * .45 * edge, z = bot + r * .3 * edge, edgeY = a + (z - a) * t;
-        // one skin tone from the band between brow and eye, shaded like a rounded lid
-        if (!eye.tone) {
-          const cx = (up[0][0] + x1) / 2, mid = Math.round(yAt(up, cx) - r * .75), px = [];
-          for (let yy = mid - 30; yy <= mid + 30; yy += 6) for (let xx = cx - r; xx <= cx + r; xx += 8) {
-            const p = (clamp(yy, 0, H0 - 1) * W0 + clamp(Math.round(xx), 0, W0 - 1)) * 4;
-            px.push([from.data[p], from.data[p + 1], from.data[p + 2]]);
-          }
-          px.sort((m, n) => (m[0] + m[1] + m[2]) - (n[0] + n[1] + n[2]));
-          eye.tone = px[Math.floor(px.length * .6)];
-        }
-        const across = (x - x0) / width;
-        for (let y = Math.max(0, Math.floor(a)); y <= Math.min(H0 - 1, Math.ceil(edgeY + lash * 2.5)); y++) {
-          const d = (y * W0 + x) * 4, f = clamp((y - a) / ((z - a) || 1)), grain = (rand(x * 7 + y * 131) - .5) * 30;
-          const crease = Math.max(0, 1 - Math.abs(f - .2) / .09) * edge;
-          const shade = 1.12 + .22 * Math.sin(f * Math.PI) - .2 * f - .4 * clamp((across - .55) * 2) - .35 * crease;
-          const blend = clamp((y - a) / (r * .35)) * clamp(edge * 2.5);
-          if (y <= edgeY) for (let k = 0; k < 3; k++) to.data[d + k] = from.data[d + k] * (1 - blend) + (eye.tone[k] * shade + grain) * blend;
-          if (Math.abs(y - edgeY) <= lash * 1.6) for (let k = 0; k < 3; k++) to.data[d + k] *= 1 - .75 * t;
-        }
-        continue;
-      }
       for (let y = Math.max(0, Math.floor(brow)); y <= Math.min(H0 - 1, Math.ceil(lid + lash)); y++) {
         const d = (y * W0 + x) * 4;
         if (y <= lid) {
@@ -316,15 +284,15 @@ async function analyse(s) {
     const eye = { x: s.iris.x + ax, y: s.iris.y + ay, r: s.iris.r };
     s.face = true; s.focus = [eye.x, eye.y]; s.span = eye.r * 7; s.iris = eye; s.eyes = [[eye.x - eye.r * .3, eye.y - eye.r * .3]];
     s.masks = [null]; // the whole close-up is the subject
-    s.blink = [0, .35, .7, 1].map(t => t ? blinkFrame(s.frames[0], [lids(eye)], t) : s.frames[0]);
   } else {
     const [x, y] = detailCentre(part);
     s.focus = [ax + x, ay + y];
   }
 }
-const found = s => s.iris ? 'Found the eye. Watch it blink.' : s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
+const found = s => s.iris ? 'Eye close-up: your photo in dots, in its own colours.' : s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
   : s.face ? 'Found their eyes. Watch them blink.' : 'No face found, so it moves in a breeze.';
 function show(s) {
+  if (s.iris) document.querySelector('input[name=style][value=true]').checked = true; // one colour turns skin harsh up close
   src = s; loading = false; cam = null; version++; lastFile = null; $('#share').hidden = true;
   start = performance.now(); setButtons(true); say(found(s));
 }
@@ -479,7 +447,7 @@ function paint(ctx, buckets) {
 const buckets = new Map();
 function dot(x, y, r, col) {
   if (r < .4) return;
-  const key = col.map(n => Math.min(255, Math.round(n / 12) * 12)).join(',');
+  const key = col.map(n => Math.min(255, Math.round(n / 6) * 6)).join(',');
   let list = buckets.get(key);
   if (!list) buckets.set(key, list = []);
   list.push(x, y, r);
@@ -618,18 +586,21 @@ function glow(ctx, H) {
   ctx.restore();
 }
 function render(ctx, H, t) {
+  setGrid(src && !loading && (src.iris || opt('style') === 'true') ? 180 : 90);
+  if (sampler.width !== COLS) sampler.width = COLS;
   const name = opt('style'), st = STYLES[name], rows = Math.ceil(H / PITCH), len = duration(), zoom = $('#zoom').checked;
   ctx.fillStyle = st.bg; ctx.fillRect(0, 0, W, H);
   let data = null, mask = null, z = 1, fx = W / 2, fy = H * .45;
   let place = null;
   if (src && !loading) {
     if (sampler.height !== rows) sampler.height = rows;
-    place = placing(H); const key = `${H}|${version}`;
+    place = placing(H); const key = `${H}|${version}|${COLS}`;
     if (!levels || levels.key !== key) {
       const all = compose(src.frames[0], H, rows, [0, 0, W, H]);
       const a = Math.ceil(place.x / PITCH), b = Math.ceil(place.y / PITCH);
       const inner = sctx.getImageData(a, b, Math.max(1, Math.floor(place.w / PITCH)), Math.max(1, Math.floor(place.h / PITCH))).data;
-      levels = { key, v: autoLevels(inner.length ? inner : all) };
+      const [lo, hi] = autoLevels(inner.length ? inner : all);
+      levels = { key, v: [lo, hi] };
     }
     // camera: hold close on the eyes, then pull back to the whole picture
     fx = place.x + (src.focus[0] - src.area[0]) * place.k; fy = place.y + (src.focus[1] - src.area[1]) * place.k;
@@ -643,11 +614,6 @@ function render(ctx, H, t) {
     const m = src.masks[src.type === 'video' ? Math.floor(t * CLIP_FPS) % src.frames.length : 0];
     if (m) mask = compose(m, H, rows, cam, true);
     fx = (fx - cam[0]) * z; fy = (fy - cam[1]) * z;
-  }
-  let eyeAt = null; // the iris on screen: x, y, radius
-  if (place && src.iris) {
-    const [ex, ey] = toView(inFrame([src.iris.x, src.iris.y], place));
-    eyeAt = [ex, ey, src.iris.r * 1.2 * place.k * W / cam[2]];
   }
   const breeze = src && src.type === 'image' && !src.face;
   // light on each cell, with local contrast so eyes and lips stay crisp
@@ -670,21 +636,15 @@ function render(ctx, H, t) {
         const s = m > .5 ? j : i;
         const soft = (lum[s - (s % COLS > 1 ? 2 : 0)] + lum[s + (s % COLS < COLS - 2 ? 2 : 0)] + lum[s >= 2 * COLS ? s - 2 * COLS : s] + lum[s < n - 2 * COLS ? s + 2 * COLS : s]) / 4;
         v = clamp(lum[s] + (lum[s] - soft) * .9);
-        v = (v * v * (3 - 2 * v) * .6 + v * .4) ** (src.iris ? 1.5 : 1.3);
+        v = (v * v * (3 - 2 * v) * .6 + v * .4) ** 1.3;
         if (!st.c) { const R = data[s * 4], G = data[s * 4 + 1], B = data[s * 4 + 2], mean = (R + G + B) / 3, gain = (60 + 195 * v) / Math.max(mean, 30);
           rgb = [R, G, B].map(q => clamp((mean + (q - mean) * 1.35) * gain, 0, 255)); }
       } else { v = demoCell(x, y, rows, t); m = v < 0 ? 0 : 1; v = Math.max(v, 0); }
-      if (eyeAt && data) { // inside the iris, stretch its own dim range so it reads as an eye, not a hole
-        const d2 = Math.hypot((x + .5) * PITCH - eyeAt[0], (y + .5) * PITCH - eyeAt[1]) / eyeAt[2];
-        const shut = Math.max(0, ...BLINKS.map(b => 1 - Math.abs(t - b) / .14));
-        if (d2 < 1.2 && shut < .5) {
-          const raw = (data[i * 4] * 54 + data[i * 4 + 1] * 183 + data[i * 4 + 2] * 19) / 65536;
-          v = d2 < .38 ? 0 : d2 < 1 ? clamp(.28 + raw * 1.5) : .04;
-          if (Math.hypot((x + .5) * PITCH - eyeAt[0] + eyeAt[2] * .35, (y + .5) * PITCH - eyeAt[1] + eyeAt[2] * .35) < Math.max(PITCH, eyeAt[2] * .17)) v = 1;
-        }
-      }
       let r, col;
-      if (m > .5) {
+      if (data && !st.c) { // True colour is a straight copy: the photo's own pixels as dots, nothing retouched
+        const c = [data[j * 4], data[j * 4 + 1], data[j * 4 + 2]];
+        front[i] = 1; r = PITCH * .56; col = c;
+      } else if (m > .5) {
         front[i] = 1;
         r = PITCH * (.1 + .44 * v); col = rgb || ramp((st.c || STYLES.rose.c), v);
         const rim = mask && x > 0 && x < COLS - 1 && y > 0 && (mask[(j - 1) * 4 + 3] < 128 || mask[(j + 1) * 4 + 3] < 128 || mask[(j - COLS) * 4 + 3] < 128);
@@ -695,7 +655,7 @@ function render(ctx, H, t) {
       }
       const px = (x + .5) * PITCH, py = (y + .5) * PITCH;
       const shine = Math.max(0, 1 - Math.abs(px + py - sweep) / 130);
-      if (shine && m > .5) { r *= 1 + .25 * shine; col = mix(col, [255, 255, 255], shine * .6); }
+      if (shine && m > .5 && (st.c || !data)) { r *= 1 + .25 * shine; col = mix(col, [255, 255, 255], shine * .6); }
       // dots swirl in from the dark, eyes first; they scatter again before the loop
       const dist = Math.hypot(px - fx, py - fy), fxName = opt('fx');
       const delay = fxName === 'ripple' ? dist / H * 1.9 : fxName === 'stardust' ? rand(i + 3) * 1.6 : dist / H * .9 + rand(i + 3) * .35;
@@ -722,7 +682,7 @@ function render(ctx, H, t) {
   paint(ctx, buckets);
   drawNote(ctx, H, t, len, out, zoom);
   if (place && !out) extras(ctx, H, t, place, (st.c || STYLES.rose.c)[1]);
-  glow(ctx, H);
+  if (!(src && opt('style') === 'true') && !src?.iris) glow(ctx, H); // a straight copy gets no bloom
 }
 function drawNote(ctx, H, t, len, out, zoom) {
   const text = $('#note').value.trim();

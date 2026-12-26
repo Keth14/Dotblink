@@ -5,7 +5,7 @@
 Turn a photo or a short clip into a dot-matrix keepsake to send someone you love.
 
 - **Eyes blink.** A still photo of a face blinks back (face landmarks, on device).
-- **One-eye close-ups blink too** (best with a clear, open eye).
+- **One-eye close-ups** and True colour copy the photo into dots as it is, with no retouching.
 - **Flowers move in a breeze**, with petals falling.
 - **Subject lifts off the background** and glows, as the dots swirl in from the dark.
 - **Clips keep their own motion** (first 5 seconds, no sound).
