@@ -25,6 +25,7 @@ Nothing is uploaded.
 
 - Lilies and roses, roses or tulips, in a blush, ivory or midnight wrap, all built from 3D dots.
 - It grows from the ribbon up, butterflies visit, the camera dives into the blooms and your line appears.
+- **Add your song**: your own audio file, first 14 seconds, goes into the video. It stays on your device and is not part of the link.
 - Save as MP4 or PNG, or **Copy link** so they can watch it bloom on their own screen. The link contains your line, so anyone with the link can read it.
 
 ## Run

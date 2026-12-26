@@ -56,40 +56,62 @@ function rose(o, F, size, [deep, mid, pale], birth) {
 }
 function lily(o, F, size, [deep, mid, pale], birth) {
   for (let k = 0; k < 6; k++) {
-    const inner = k % 2, ang = k * Math.PI / 3, len = size * (inner ? 1.42 : 1.55), wid = size * (inner ? .42 : .3);
-    const spots = Array.from({ length: 34 }, () => [.12 + rnd() * .45, (rnd() - .5) * 1.1]);
+    const inner = k % 2, ang = k * Math.PI / 3 + (rnd() - .5) * .16, len = size * (inner ? 1.55 : 1.7) * (.94 + rnd() * .12), wid = size * (inner ? .46 : .31);
+    const spots = Array.from({ length: 46 }, () => [.1 + rnd() * .48, (rnd() - .5) * 1.15, .035 + rnd() * .05]);
+    const curl = .68 + rnd() * .14, phase = rnd() * 6;
     surface((t, u) => {
-      const v = (u - .5) * 2, w = wid * Math.sin(Math.PI * Math.min(.999, t) ** .75) ** .85;
-      const r = len * Math.sin(t * 1.3) * .8, h = len * (.7 * t - .46 * t ** 3) + w * .34 * v * v + (inner ? .02 : 0) + Math.sin(t * 22) * .006 * Math.abs(v);
-      return place(o, F, r, ang + (w * v) / Math.max(r, size * .22), h);
+      const v = (u - .5) * 2, w = wid * Math.sin(Math.PI * Math.min(.999, t) ** .72) ** .9;
+      const r = len * (.78 * Math.sin(t * 1.34) + .03 * t);
+      const ruffle = .028 * size / .3 * Math.sin(t * 34 + phase + v * 2) * Math.abs(v) ** 3 * Math.sin(Math.PI * t);
+      const groove = -wid * .16 * Math.exp(-((v * 5) ** 2)) * Math.sin(Math.PI * t);
+      const h = len * (.82 * t - curl * t ** 3) + w * .36 * v * v + groove + ruffle + (inner ? .025 : 0);
+      return place(o, F, r, ang + (w * v) / Math.max(r, size * .2), h);
     }, (t, u) => {
-      const v = Math.abs(u - .5) * 2;
-      let c = mix(pale, mid, 1.55 - v * 1.5 - Math.max(0, t - .65) * 2);
-      c = mix(c, deep, (1 - v * 5) * (1.1 - t));
-      for (const [st, sv] of spots) if (Math.hypot((t - st) * 3.2, (u - .5) * 2 - sv) < .075) c = deep;
-      return mix(c, rgb('#dfe89a'), (.2 - t) * 6);
-    }, birth);
+      const v = (u - .5) * 2, av = Math.abs(v);
+      let c = mix(pale, mid, 1.7 - av * 1.75 - Math.max(0, t - .55) * 1.8);
+      c = mix(c, deep, (1 - av * 3.2) * (1.15 - t * .9));
+      c = mul(c, 1 - .11 * Math.max(0, Math.sin(v * 31 + t * 3)) * (1 - t)); // veins
+      for (const [st, sv, sr] of spots) if (Math.hypot((t - st) * 3.4, v - sv) < sr) c = deep;
+      c = mix(c, rgb('#d9e58c'), (.24 - t) * 5 * (1 - av));
+      return mix(c, rgb('#fffaf6'), (av - .86) * 6);
+    }, birth, D * .85);
   }
   for (let k = 0; k < 7; k++) {
-    const ang = k * .9 + .4, pistil = k === 6, len = size * (pistil ? 1.3 : .95 + rnd() * .25), tip = [];
+    const ang = k * .9 + .4, pistil = k === 6, len = size * (pistil ? 1.35 : 1 + rnd() * .25), tip = [];
     surface((t, u) => {
-      const r = pistil ? len * .12 * t : len * .55 * t * t, h = len * (.95 * t - .1 * t * t);
+      const r = pistil ? len * .2 * t * t : len * .62 * t * t, h = len * (.98 * t - .12 * t * t);
       const p = place(o, F, r, ang, h), a = u * 6.283;
       if (t > .99) tip[0] = p;
-      return add(p, add(mul(F.x, .007 * Math.cos(a)), mul(F.z, .007 * Math.sin(a))));
-    }, () => rgb(pistil ? '#9fb55a' : '#e8dca0'), birth);
-    blob(tip[0], pistil ? .019 : .024, pistil ? rgb('#7c2a44') : rgb('#d2621c'), birth);
+      return add(p, add(mul(F.x, .006 * Math.cos(a)), mul(F.z, .006 * Math.sin(a))));
+    }, t => mix(rgb('#a9c25e'), rgb(pistil ? '#b7a45e' : '#f3d9c4'), t), birth);
+    if (pistil) blob(tip[0], .022, rgb('#8d2c4c'), birth);
+    else { // anthers are little bars lying across the filament
+      const side = add(mul(F.x, Math.cos(ang + 1.57)), mul(F.z, Math.sin(ang + 1.57)));
+      for (let i = -4; i <= 4; i++) blob(add(tip[0], mul(side, i * .007)), .011 - Math.abs(i) * .0008, i % 2 ? rgb('#a8461a') : rgb('#7e2f16'), birth);
+    }
   }
 }
 function tulip(o, F, size, [deep, mid, pale], birth) {
+  const open = .5 + rnd() * .22, tall = size * (1.55 + rnd() * .2);
   for (let k = 0; k < 6; k++) {
-    const inner = k % 2, ang = k * Math.PI / 3 + .3;
+    const inner = k % 2, ang = k * Math.PI / 3 + .3 + (rnd() - .5) * .12;
     surface((t, u) => {
-      const v = (u - .5) * 2, tip = 1 - .5 * v * v;
-      const r = size * (inner ? .5 : .62) * Math.sin(.25 + t * 2.35 * (inner ? .97 : .9)) ** .8;
-      return place(o, F, r, ang + v * .72 * (1 - .5 * t ** 3), size * 1.45 * t * tip);
-    }, (t, u) => mix(mix(deep, mid, t * 1.8), pale, (t - .6) * 2 * (1 - Math.abs(u - .5))), birth);
+      const v = (u - .5) * 2;
+      // egg shaped cup: fat low down, petals leaning back in at the top
+      const belly = Math.sin(Math.min(1, t * 1.55) * 1.5708) ** .65 * (1 - (1 - open) * Math.max(0, t - .5) ** 2 * 2.6);
+      const r = size * (inner ? .56 : .66) * belly * (1 - .07 * v * v);
+      const half = .86 * Math.sqrt(Math.max(.012, 1 - Math.max(0, (t - .5) / .5) ** 2.2));
+      const h = tall * (inner ? 1.03 : .97) * t * (1 - .1 * v * v * t * t);
+      return place(o, F, r + size * .025 * Math.exp(-((v * 4) ** 2)) * t + size * .05 * t ** 8, ang + v * half, h);
+    }, (t, u) => {
+      const v = Math.abs(u - .5) * 2;
+      let c = mix(deep, mid, t * 1.5);
+      c = mix(c, pale, (t - .45) * 1.1 + (v - .55) * 1.3);
+      c = mul(c, 1 - .13 * Math.max(0, Math.sin(u * 55)) * (.3 + t * .7) - (inner ? .06 : 0));
+      return mix(c, mix(mid, pale, .5), (v - .88) * 6);
+    }, birth, D * .85);
   }
+  surface((t, u) => { const a = u * 6.283; return place(o, F, size * .09, a, -size * .9 * (1 - t)); }, () => rgb('#4f7d3c'), birth);
 }
 function blob(o, r, col, birth, count) {
   const n = count || Math.ceil(12.6 * r * r / (D * D) * .8);
@@ -108,8 +130,8 @@ function leaf(o, dir, len, birth) {
 
 /* ---------- wrap, ribbon, butterflies ---------- */
 const WRAPS = { blush: ['#c96f8c', '#f4bccb', '#fff0f2'], ivory: ['#b9a488', '#eee0c6', '#8c2f4c'], night: ['#15173a', '#38397a', '#f0c46a'] };
-const BLOOMS = [['#7d0f36', '#d63a6c', '#ffe3ea'], ['#8a1c3c', '#e86f8e', '#ffd3d6'], ['#b0566a', '#eaa7a4', '#fff0e4'], ['#6e0a2a', '#b41f4e', '#f47c99']];
-const SKINS = { lily: [0, 1], rose: [1, 2, 3], tulip: [0, 1, 2] };
+const BLOOMS = [['#c2185b', '#ff6f9f', '#ffd9c2'], ['#7d0f36', '#d63a6c', '#ffe3ea'], ['#8a1c3c', '#e86f8e', '#ffd3d6'], ['#b0566a', '#eaa7a4', '#fff0e4'], ['#6e0a2a', '#b41f4e', '#f47c99']];
+const SKINS = { lily: [1, 2], rose: [2, 3, 4], tulip: [0, 1, 3] };
 function paper(colors, birth) {
   const [deep, light] = colors.map(rgb);
   [[0, 1.3, 1], [.62, 1.19, .9]].forEach(([turn, mouth, high], layer) => {
@@ -163,7 +185,7 @@ function build() {
   const birth = p => clamp((p[1] + 1.95) / 3.9); // grows from the bottom up
   paper(wrap, birth);
   bow(opt('wrap') === 'night' ? '#f0c46a' : opt('wrap') === 'ivory' ? '#8c2f4c' : '#fff1f4', birth);
-  const hub = [0, -.05, 0], total = 21, spots = [];
+  const hub = [0, -.05, 0], total = pick === 'tulip' ? 19 : 21, spots = [];
   for (let i = 0; i < total; i++) {
     const q = i ? (i + .3) / total : 0, tilt = Math.sqrt(q) * 1.22, a = i * 2.39996 + 1.57;
     const dir = norm([Math.sin(tilt) * Math.cos(a), Math.cos(tilt) * .72 + .1, Math.sin(tilt) * Math.sin(a) * .9 + .22]);
@@ -175,9 +197,9 @@ function build() {
     const kind = pick === 'mix' ? (s === front || s.i % 3 === 1 ? 'lily' : 'rose') : pick;
     const skin = BLOOMS[SKINS[kind][s.i % SKINS[kind].length]].map(rgb);
     const axis = norm(add(s.dir, [0, .12, .2])), F = frame(axis, rnd() * 6.283);
-    if (kind === 'lily') lily(s.pos, F, .29 + rnd() * .03, skin, birth);
+    if (kind === 'lily') lily(add(s.pos, mul(axis, .02)), F, .3 + rnd() * .025, skin, birth);
     else if (kind === 'rose') rose(add(s.pos, mul(axis, -.04)), F, .29 + rnd() * .04, skin, birth);
-    else tulip(add(s.pos, mul(axis, -.16)), F, .29 + rnd() * .03, skin, birth);
+    else tulip(add(s.pos, mul(axis, -.2)), F, .3 + rnd() * .025, skin, birth);
   }
   for (let i = 0; i < 70; i++) { // leaves and tiny white buds fill the gaps
     const a = rnd() * 6.283, t = .2 + rnd() * 1.25, dir = [Math.sin(t) * Math.cos(a), Math.cos(t), Math.sin(t) * Math.sin(a)];
@@ -285,8 +307,50 @@ function drawLine(ctx, t) {
   ctx.restore();
 }
 
+/* ---------- your own song ---------- */
+let song = null; const player = new Audio();
+async function loadSong(file) {
+  if (!file) return;
+  if (file.size > 40e6) return say('That song file is over 40 MB.');
+  try {
+    const ac = new AudioContext(), full = await ac.decodeAudioData(await file.arrayBuffer());
+    ac.close();
+    const rate = full.sampleRate, n = Math.round(LEN * rate), pcm = [0, 1].map(ch => {
+      const out = new Float32Array(n), from = full.getChannelData(Math.min(ch, full.numberOfChannels - 1));
+      for (let i = 0; i < Math.min(n, from.length); i++) out[i] = from[i] * Math.min(1, i / (rate * .4), (Math.min(n, from.length) - i) / (rate * 1.5));
+      return out;
+    });
+    song = { pcm, rate };
+    URL.revokeObjectURL(player.src); player.src = URL.createObjectURL(file);
+    restart(); play(); say('Song added. The first 14 seconds are used.');
+  } catch (e) { console.warn(e); say('Could not read that song. Try an MP3 or M4A.'); }
+}
+function play() { if (player.src) { player.currentTime = 0; player.play().catch(() => {}); } }
+async function audioConfig() {
+  if (!song || !('AudioEncoder' in window)) return null;
+  for (const [codec, kind] of [['mp4a.40.2', 'aac'], ['opus', 'opus']]) {
+    const c = { codec, sampleRate: song.rate, numberOfChannels: 2, bitrate: 128000 };
+    if ((await AudioEncoder.isConfigSupported(c)).supported) return { ...c, kind };
+  }
+  return null;
+}
+async function addSound(muxer, config) {
+  let failed = null;
+  const enc = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: e => { failed = e; } });
+  enc.configure(config);
+  const { pcm, rate } = song, step = 4096;
+  for (let i = 0; i < pcm[0].length; i += step) {
+    const n = Math.min(step, pcm[0].length - i), block = new Float32Array(n * 2);
+    block.set(pcm[0].subarray(i, i + n)); block.set(pcm[1].subarray(i, i + n), n);
+    const a = new AudioData({ format: 'f32-planar', sampleRate: rate, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(i / rate * 1e6), data: block });
+    enc.encode(a); a.close();
+  }
+  await enc.flush(); enc.close();
+  if (failed) throw failed;
+}
+
 /* ---------- page ---------- */
-let U = null, start = 0, busy = false, lastFile = null;
+let U = null, start = 0, busy = false, lastFile = null, soundNote = '', lap = 0;
 const restart = () => { start = performance.now(); lastFile = null; $('#share').hidden = true; };
 function readLink() {
   const q = new URLSearchParams(location.hash.slice(1));
@@ -297,7 +361,11 @@ function readLink() {
   $('#note').value = (q.get('m') || '').slice(0, 60);
 }
 function loop(now) {
-  if (!busy) render(vctx, (Math.max(0, now - start) / 1000) % LEN);
+  if (!busy) {
+    const s = Math.max(0, now - start) / 1000, round = Math.floor(s / LEN);
+    if (round !== lap) { lap = round; play(); }
+    render(vctx, s % LEN);
+  }
   requestAnimationFrame(loop);
 }
 function download(file) {
@@ -313,7 +381,9 @@ async function mp4(c, ctx) {
   for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42002a'])
     if ((await VideoEncoder.isConfigSupported({ ...base, codec })).supported) { config = { ...base, codec }; break; }
   if (!config) return null;
-  const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H }, fastStart: 'in-memory' });
+  const sound = await audioConfig();
+  const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H }, fastStart: 'in-memory',
+    ...(sound && { audio: { codec: sound.kind, numberOfChannels: 2, sampleRate: song.rate } }) });
   let failed = null;
   const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { failed = e; } });
   enc.configure(config);
@@ -325,7 +395,10 @@ async function mp4(c, ctx) {
     if (i % 6 === 0) { say(`Making your video ${Math.round(i / (LEN * FPS) * 100)}%`); await new Promise(r => setTimeout(r)); }
   }
   if (failed) throw failed;
-  await enc.flush(); enc.close(); muxer.finalize();
+  await enc.flush(); enc.close();
+  if (sound) await addSound(muxer, sound);
+  muxer.finalize();
+  soundNote = !song ? '' : !sound ? ' This browser could not add the song.' : sound.kind === 'opus' ? ' The sound may not play on some phones; check it before sending.' : '';
   return new File([muxer.target.buffer], 'bouquet.mp4', { type: 'video/mp4' });
 }
 async function record(c, ctx) { // browsers without an H.264 encoder record in real time
@@ -348,16 +421,16 @@ async function record(c, ctx) { // browsers without an H.264 encoder record in r
 }
 const lock = on => { busy = on; document.querySelectorAll('.panel input,.panel button').forEach(e => { e.disabled = on; }); };
 $('#save').addEventListener('click', async () => {
-  lock(true);
+  lock(true); player.pause(); soundNote = song ? ' The song could not be added in this browser.' : '';
   try {
     await document.fonts.load('800 80px Doto');
     const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), ctx = c.getContext('2d');
     lastFile = await mp4(c, ctx).catch(e => { console.warn(e); return null; }) || await record(c, ctx);
     download(lastFile);
     $('#share').hidden = !navigator.canShare?.({ files: [lastFile] });
-    say('Saved to your downloads.');
+    say('Saved to your downloads.' + soundNote);
   } catch (e) { console.error(e); say('This browser could not make the video. Try Chrome.'); }
-  lock(false); start = performance.now();
+  lock(false); start = performance.now(); play();
 });
 $('#still').addEventListener('click', () => {
   const c = Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -372,7 +445,8 @@ $('#link').addEventListener('click', async () => {
 });
 document.querySelectorAll('.panel input[type=radio]').forEach(e => e.addEventListener('change', () => { build(); restart(); }));
 $('#note').addEventListener('input', () => { lastFile = null; $('#share').hidden = true; });
-view.addEventListener('click', () => { if (!busy) restart(); });
+view.addEventListener('click', () => { if (!busy) { restart(); play(); } });
+$('#song').addEventListener('change', e => { loadSong(e.target.files[0]); e.target.value = ''; });
 addEventListener('hashchange', () => { readLink(); build(); restart(); });
 try {
   if (!gl) throw new Error('no webgl');
