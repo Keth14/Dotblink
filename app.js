@@ -479,9 +479,9 @@ const SPRITES = { // two wing positions each, facing left
     ['oo.....oo', 'oyo...oyo', 'oyyo.oyyo', '.ooykyoo.', '..ookoo..', '.oyokoyo.', '.oo.k.oo.'],
     ['...o.o...', '..oy.yo..', '..oy.yo..', '...oko...', '...oko...', '..oykyo..', '...oko...']]
 };
-function sprite(ctx, kind, x, y, size, frame, flip, ax = 0, ay = 0) { // (ax, ay): the sprite cell that sits on (x, y)
+function sprite(ctx, kind, x, y, size, frame, flip, ax = 0, ay = 0, pal = PAL) { // (ax, ay): the sprite cell that sits on (x, y)
   const art = SPRITES[kind][frame], cells = [];
-  art.forEach((row, r) => [...row].forEach((ch, c) => { if (ch !== '.') cells.push([x + (c - ax) * size * (flip ? -1 : 1), y + (r - ay) * size, PAL[ch]]); }));
+  art.forEach((row, r) => [...row].forEach((ch, c) => { if (ch !== '.') cells.push([x + (c - ax) * size * (flip ? -1 : 1), y + (r - ay) * size, pal[ch]]); }));
   ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); // dark rim so it reads on a bright picture
   for (const [px, py] of cells) { ctx.moveTo(px + size, py); ctx.arc(px, py, size, 0, 7); }
   ctx.fill();
@@ -495,7 +495,7 @@ function visitor(ctx, H, t, kind, n, spot) {
   const from = ($('#zoom').checked ? 4.6 : 1.8) + n * .5, q = ease(clamp((t - from) / 1.8));
   if (t < from) return;
   const left = spot[0] < W * .6, side = left ? 1 : -1; // come in from the roomier side, facing the spot
-  const size = kind === 'hummingbird' ? 24 : kind === 'bee' ? 19 : 18;
+  const size = kind === 'hummingbird' ? 18 : kind === 'bee' ? 13 : 9;
   const [ax, ay] = kind === 'hummingbird' ? [0, 5] : kind === 'bee' ? [0, 4] : [4, 5];
   const bob = Math.sin(t * 6 + n) * 7 * (kind === 'butterfly' ? 1 - q * .7 : 1);
   const sip = q >= 1 && kind !== 'butterfly' ? Math.max(0, Math.sin(t * 3.2)) * size : 0;
@@ -524,7 +524,7 @@ function extras(ctx, H, t, place, tone) {
       g.addColorStop(0, 'rgba(0,0,0,.6)'); g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g; ctx.fillRect(x - 58, y - 78, 140, 140);
     });
-    at.forEach(([x, y], i) => star(x + 12, y - 8, (52 + 44 * Math.sin((t - from) * 5 - i * .5)) * clamp((t - from) / .4), [255, 250, 220]));
+    at.forEach(([x, y], i) => star(x + 12, y - 8, (30 + 16 * Math.sin((t - from) * 5 - i * .5)) * clamp((t - from) / .4), [255, 250, 220]));
   }
   if (wishes.includes('snow') && t > 1) for (let i = 0; i < 70; i++)
     dot((rand(i) * W + Math.sin(t + i) * 30 + W) % W, (rand(i + 3) * H + t * (70 + rand(i + 5) * 110)) % H, 3 + rand(i + 8) * 6, [235, 245, 255]);
@@ -539,15 +539,27 @@ function extras(ctx, H, t, place, tone) {
     }
   }
   paint(ctx, buckets);
-  if (opt('fx') === 'butterflies') for (let i = 0; i < 4; i++) { // a flutter across, above the message
-    const k = (t - 2 - i * .7) / 5.5;
-    if (k <= 0 || k >= 1) continue;
-    const ltr = i % 2 === 0;
-    sprite(ctx, 'butterfly', ltr ? k * (W + 240) - 120 : W + 120 - k * (W + 240),
-      H * (.12 + .17 * i) + Math.sin(k * 14 + i) * 90, 14 + i % 2 * 4, Math.floor(t * 9 + i) % 2, false, 4, 3);
+  if (opt('fx') === 'butterflies') { // three small ones in the picture's own light, keeping to the edges
+    const light = opt('style') === 'true' ? [255, 236, 214] : STYLES[opt('style')].c[2];
+    const body = mix(light, [0, 0, 0], .45), pal = { o: mix(light, tone, .45), y: light, k: body };
+    for (let i = 0; i < 3; i++) {
+      const k = (t - 2 - i * .9) / 6;
+      if (k <= 0 || k >= 1) continue;
+      const left = i % 2 === 0;
+      const x = W * (left ? .12 : .88) + Math.sin(k * 9 + i * 2) * W * .08;
+      const y = H * (.92 - k * 1.0) + Math.sin(k * 23 + i) * 30;
+      ctx.globalAlpha = clamp(Math.min(k, 1 - k) * 6);
+      sprite(ctx, 'butterfly', x, y, 6 + i % 2, Math.floor(t * 8 + i) % 2, false, 4, 3, pal);
+      ctx.globalAlpha = 1;
+    }
   }
   // with a face, visitors settle beside the head so they never cover the eyes
-  const perch = src.face && src.span ? toView(inFrame([src.focus[0] + src.span * 1.7, src.focus[1] - src.span * .5], place)) : spot;
+  let perch = spot;
+  if (src.face && src.span) { // on a one-eye close-up, sit just above and beyond the eye
+    const [dx, dy] = src.iris ? [src.iris.r * 3, -src.iris.r * 2.6] : [src.span * 1.7, -src.span * .5];
+    perch = toView(inFrame([src.focus[0] + dx, src.focus[1] + dy], place));
+  }
+  perch = [clamp(perch[0], 140, W - 140), clamp(perch[1], 140, H * .75)]; // never off screen
   wishes.filter(w => VISITORS.includes(w)).forEach((w, n) => visitor(ctx, H, t, w, n, [perch[0], perch[1] + n * 170]));
 }
 
@@ -678,7 +690,7 @@ function render(ctx, H, t) {
     px >= 0 && px < W && py >= 0 && py < H && !front[Math.floor(py / PITCH) * COLS + Math.floor(px / PITCH)]);
   paint(ctx, buckets);
   if (place && opt('fx') === 'stardust' && !out) for (let i = 0; i < 12; i++) if (t > 2.4)
-    star(rand(i + 61) * W, rand(i + 83) * H * .8, 30 * Math.max(0, Math.sin(t * 2.6 + i * 1.7)), [255, 244, 210]);
+    star(rand(i + 61) * W, rand(i + 83) * H * .8, 20 * Math.max(0, Math.sin(t * 2.6 + i * 1.7)), [255, 244, 210]);
   paint(ctx, buckets);
   drawNote(ctx, H, t, len, out, zoom);
   if (place && !out) extras(ctx, H, t, place, (st.c || STYLES.rose.c)[1]);
