@@ -39,6 +39,16 @@
       <label><input type="radio" name="shape" value="1350"><span>Post</span></label>
       <label><input type="radio" name="shape" value="1080"><span>Square</span></label>
     </fieldset>
+    <fieldset id="fx"><legend>Effect</legend>
+      <label><input type="radio" name="fx" value="swirl" checked><span>Swirl</span></label>
+      <label><input type="radio" name="fx" value="ripple"><span>Ripple</span></label>
+      <label><input type="radio" name="fx" value="stardust"><span>Stardust</span></label>
+      <label><input type="radio" name="fx" value="butterflies"><span>Butterflies</span></label>
+    </fieldset>
+    <label class="field">Add a little something
+      <input id="wish" type="text" maxlength="80" autocomplete="off" placeholder="a hummingbird on the flower" aria-describedby="wishsay">
+    </label>
+    <p id="wishsay" role="status" aria-live="polite">Try: hummingbird, bee, butterfly, twinkle, hearts, petals, snow, fireworks.</p>
     <label class="check"><input id="zoom" type="checkbox" checked><span>Pull back from close-up</span></label>
     <div class="actions">
       <button id="save" disabled>Save video</button>

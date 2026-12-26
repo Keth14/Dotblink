@@ -8,6 +8,8 @@ Turn a photo or a short clip into a dot-matrix keepsake to send someone you love
 - **Flowers move in a breeze**, with petals falling.
 - **Subject lifts off the background** and glows, as the dots swirl in from the dark.
 - **Clips keep their own motion** (first 5 seconds, no sound).
+- **Effects:** Swirl, Ripple, Stardust or Butterflies.
+- **Add a little something:** type a hummingbird, bee, butterfly, twinkle, hearts, petals, snow or fireworks. It matches these words; there is no AI reading the request.
 - **Pull back** from a close-up of their eyes to the whole picture.
 - **Any photo size** fits the frame; a soft blurred copy fills spare space.
 - **Choose area** to keep just part of the picture.

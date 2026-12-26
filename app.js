@@ -10,7 +10,19 @@ const STYLES = { // shadow, middle, highlight, backdrop dots
   true: { bg: '#050306', back: [52, 40, 70] }
 };
 let src = null;          // {type, frames[], blink[], face, focus, len}
-let start = performance.now(), busy = false, job = 0, lastFile = null;
+let start = performance.now(), busy = false, job = 0, lastFile = null, loading = false;
+let wishes = [];
+const WISHES = [ // what the request box understands
+  ['hummingbird', /humm?ing ?bird|\bbird\b|nectar/, 'a hummingbird'],
+  ['bee', /\bbees?\b|honey ?bee/, 'a bee'],
+  ['butterfly', /butterfl/, 'a butterfly'],
+  ['twinkle', /twinkl|sparkl|glint|shine/, 'a twinkle'],
+  ['hearts', /heart|love|kiss/, 'hearts'],
+  ['petals', /petal|blossom|confetti/, 'falling petals'],
+  ['snow', /snow/, 'snow'],
+  ['fireworks', /fire ?works?|crackers?|celebrat|birthday/, 'fireworks']
+];
+const VISITORS = ['hummingbird', 'bee', 'butterfly'];
 
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -204,7 +216,7 @@ async function analyse(s) {
   const part = canvas(aw, ah);
   part.getContext('2d').drawImage(s.frames[0], ax, ay, aw, ah, 0, 0, aw, ah);
   const faces = (await searchFace(part)).map(f => f.map(([x, y]) => [x + ax, y + ay]));
-  s.face = faces.length > 0; s.blink = null; s.span = 0;
+  s.face = faces.length > 0; s.blink = null; s.span = 0; s.eyes = null;
   s.masks = [];
   for (let i = 0; i < s.frames.length; i++) {
     const piece = canvas(aw, ah);
@@ -216,6 +228,7 @@ async function analyse(s) {
     const big = faces.reduce((a, b) => Math.abs(b[263][0] - b[33][0]) > Math.abs(a[263][0] - a[33][0]) ? b : a);
     s.focus = [(big[33][0] + big[263][0]) / 2, (big[33][1] + big[263][1]) / 2];
     s.span = Math.hypot(big[263][0] - big[33][0], big[263][1] - big[33][1]);
+    s.eyes = [[33, 133], [362, 263]].map(([i, j]) => [(big[i][0] + big[j][0]) / 2, (big[i][1] + big[j][1]) / 2]);
     if (s.type === 'image') s.blink = [0, .35, .7, 1].map(t => t ? blinkFrame(s.frames[0], faces, t) : s.frames[0]);
   } else {
     const [x, y] = detailCentre(part);
@@ -225,7 +238,7 @@ async function analyse(s) {
 const found = s => s.type === 'video' ? (s.cut ? 'Using the first 5 seconds.' : 'Ready.')
   : s.face ? 'Found their eyes. Watch them blink.' : 'No face found, so it moves in a breeze.';
 function show(s) {
-  src = s; cam = null; version++; lastFile = null; $('#share').hidden = true;
+  src = s; loading = false; cam = null; version++; lastFile = null; $('#share').hidden = true;
   start = performance.now(); setButtons(true); say(found(s));
 }
 
@@ -235,7 +248,7 @@ async function load(file) {
   if (kind !== 'image' && kind !== 'video') return say('That file is not a photo or a video.');
   if (file.size > 150e6) return say('That file is over 150 MB. Trim it and try again.');
   const mine = ++job;
-  setButtons(false); say('Reading…');
+  setButtons(false); say('Reading it and finding their eyes…'); loading = true; start = performance.now();
   try {
     const s = kind === 'video' ? await readVideo(file) : await readImage(file);
     s.area = [0, 0, s.frames[0].width, s.frames[0].height];
@@ -244,7 +257,7 @@ async function load(file) {
     if (mine === job) show(s);
   } catch (e) {
     console.error(e);
-    if (mine === job) { say('Could not read that file. Try a JPG, PNG or MP4.'); setButtons(!!src); }
+    if (mine === job) { loading = false; say('Could not read that file. Try a JPG, PNG or MP4.'); setButtons(!!src); }
   }
 }
 
@@ -352,11 +365,15 @@ function sourceAt(t) {
   for (const b of BLINKS) shut = Math.max(shut, 1 - Math.abs(t - b) / .14);
   return src.blink[Math.round(clamp(shut) * 3)];
 }
-const duration = () => !src ? 7 : src.type === 'image' ? PHOTO_LEN : src.len * Math.max(1, Math.ceil(8 / src.len));
+const duration = () => {
+  if (!src) return 7;
+  const extra = wishes.some(w => VISITORS.includes(w)) ? 2 : 0; // time for a visitor to arrive and stay
+  return src.type === 'image' ? PHOTO_LEN + extra : src.len * Math.max(1, Math.ceil((8 + extra) / src.len));
+};
 
 /* ---------- drawing ---------- */
-function demoCell(x, y, rows, t) { // a dot heart that beats, shown before any upload
-  const beat = 1 + .05 * Math.max(0, Math.sin(t * 5)) ** 3;
+function demoCell(x, y, rows, t) { // a dot heart that beats, shown before any upload and while reading one
+  const beat = 1 + (loading ? .16 : .05) * Math.max(0, Math.sin(t * (loading ? 8 : 5))) ** 3;
   const X = (x - COLS / 2) / (COLS * .36 * beat), Y = -(y - rows * .47) / (COLS * .36 * beat);
   const f = (X * X + Y * Y - 1) ** 3 - X * X * Y * Y * Y;
   return f < 0 ? clamp(1.05 - .5 * Math.hypot(X + .45, Y - .55)) : -1;
@@ -394,6 +411,91 @@ function drift(H, t, falling, col, keep) { // hearts rise for a face, petals fal
     }));
   }
 }
+/* ---------- little extras ---------- */
+const PAL = { g: [40, 220, 150], d: [20, 140, 120], r: [255, 60, 100], w: [225, 245, 255], k: [120, 120, 150], y: [255, 205, 40], o: [255, 140, 40], p: [200, 120, 255] };
+const SPRITES = { // two wing positions each, facing left
+  hummingbird: [
+    ['.........ww....', '........www....', '.......www.....', '....ggwww......', '...gkgggg......', 'kkkkrrgggg.....', '....rrggggdd...', '.....wwggdddd..', '.......ww...ddd', '.............dd'],
+    ['...............', '...............', '...............', '....gggg.......', '...gkgggg......', 'kkkkrrgwww.....', '....rrggwwwd...', '.....wwggwwwd..', '.......ww.wwddd', '.............dd']],
+  bee: [
+    ['...ww.ww.', '..wwwwww.', '...wwww..', '.yykyyky.', 'kyykyykyk', '.yykyyky.', '..yk.yk..'],
+    ['.........', '.........', '..wwwwww.', '.yykyyky.', 'kyykyykyk', '.yykyyky.', '..yk.yk..']],
+  butterfly: [
+    ['oo.....oo', 'oyo...oyo', 'oyyo.oyyo', '.ooykyoo.', '..ookoo..', '.oyokoyo.', '.oo.k.oo.'],
+    ['...o.o...', '..oy.yo..', '..oy.yo..', '...oko...', '...oko...', '..oykyo..', '...oko...']]
+};
+function sprite(ctx, kind, x, y, size, frame, flip, ax = 0, ay = 0) { // (ax, ay): the sprite cell that sits on (x, y)
+  const art = SPRITES[kind][frame], cells = [];
+  art.forEach((row, r) => [...row].forEach((ch, c) => { if (ch !== '.') cells.push([x + (c - ax) * size * (flip ? -1 : 1), y + (r - ay) * size, PAL[ch]]); }));
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); // dark rim so it reads on a bright picture
+  for (const [px, py] of cells) { ctx.moveTo(px + size, py); ctx.arc(px, py, size, 0, 7); }
+  ctx.fill();
+  for (const [px, py, col] of cells) dot(px, py, size * .58, col);
+  paint(ctx, buckets);
+}
+// where the eyes (or the chosen spot) end up once the camera has pulled back
+const inFrame = ([x, y], p) => [p.x + (x - src.area[0]) * p.k, p.y + (y - src.area[1]) * p.k];
+const toView = ([x, y]) => [(x - cam[0]) * W / cam[2], (y - cam[1]) * W / cam[2]];
+function visitor(ctx, H, t, kind, n, spot) {
+  const from = ($('#zoom').checked ? 4.6 : 1.8) + n * .5, q = ease(clamp((t - from) / 1.8));
+  if (t < from) return;
+  const left = spot[0] < W * .6, side = left ? 1 : -1; // come in from the roomier side, facing the spot
+  const size = kind === 'hummingbird' ? 24 : kind === 'bee' ? 19 : 18;
+  const [ax, ay] = kind === 'hummingbird' ? [0, 5] : kind === 'bee' ? [0, 4] : [4, 5];
+  const bob = Math.sin(t * 6 + n) * 7 * (kind === 'butterfly' ? 1 - q * .7 : 1);
+  const sip = q >= 1 && kind !== 'butterfly' ? Math.max(0, Math.sin(t * 3.2)) * size : 0;
+  const x = spot[0] + side * ((1 - q) * W * .75 + (kind === 'butterfly' ? 0 : sip * .4 + size * .6));
+  const y = spot[1] - (1 - q) * H * .22 + bob + Math.sin((1 - q) * 9) * 50 * (1 - q);
+  const rate = kind === 'butterfly' ? (q < 1 ? 9 : 2.5) : 16;
+  sprite(ctx, kind, x, y, size, Math.floor(t * rate) % 2, !left, ax, ay);
+  if (sip) for (let i = 0; i < 3; i++) { // nectar travelling up the beak
+    const k = (t * 1.6 + i / 3) % 1;
+    dot(spot[0] + side * k * size * 3, spot[1] - Math.sin(k * Math.PI) * 8, 10 * (1 - k * .5), PAL.y);
+  }
+  paint(ctx, buckets);
+}
+function star(x, y, size, col) {
+  if (size < 1) return;
+  dot(x, y, size * .3, col);
+  for (let i = 1; i <= 4; i++) for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) dot(x + u * i * size * .42, y + v * i * size * .42, size * .2 * (1 - i / 5), col);
+}
+function extras(ctx, H, t, place, tone) {
+  const from = $('#zoom').checked ? 5.2 : 2;
+  const spot = toView(inFrame(src.focus, place));
+  if (wishes.includes('twinkle') && t > from) {
+    const at = src.eyes ? src.eyes.map(p => toView(inFrame(p, place))) : [spot];
+    at.forEach(([x, y], i) => { // a soft dark disc so the glint reads on pale skin
+      const g = ctx.createRadialGradient(x + 12, y - 8, 0, x + 12, y - 8, 70);
+      g.addColorStop(0, 'rgba(0,0,0,.6)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(x - 58, y - 78, 140, 140);
+    });
+    at.forEach(([x, y], i) => star(x + 12, y - 8, (52 + 44 * Math.sin((t - from) * 5 - i * .5)) * clamp((t - from) / .4), [255, 250, 220]));
+  }
+  if (wishes.includes('snow') && t > 1) for (let i = 0; i < 70; i++)
+    dot((rand(i) * W + Math.sin(t + i) * 30 + W) % W, (rand(i + 3) * H + t * (70 + rand(i + 5) * 110)) % H, 3 + rand(i + 8) * 6, [235, 245, 255]);
+  if (wishes.includes('hearts') && t > from) drift(H, t, false, tone, () => true);
+  if (wishes.includes('petals') && t > from) drift(H, t, true, tone, () => true);
+  if (wishes.includes('fireworks') && t > from) for (let b = 0; b < 4; b++) {
+    const k = ((t - from) * .7 + b * .27) % 1, cx = (.15 + rand(b + 2) * .7) * W, cy = (.08 + rand(b + 6) * .28) * H;
+    const col = [PAL.y, PAL.r, PAL.w, PAL.p][b];
+    for (let i = 0; i < 34; i++) {
+      const ang = i * .5236 + b, far = (i % 2 ? 300 : 190) * (1 - (1 - k) ** 3);
+      dot(cx + Math.cos(ang) * far, cy + Math.sin(ang) * far + k * k * 70, 14 * (1 - k * .8), col);
+    }
+  }
+  paint(ctx, buckets);
+  if (opt('fx') === 'butterflies') for (let i = 0; i < 4; i++) { // a flutter across, above the message
+    const k = (t - 2 - i * .7) / 5.5;
+    if (k <= 0 || k >= 1) continue;
+    const ltr = i % 2 === 0;
+    sprite(ctx, 'butterfly', ltr ? k * (W + 240) - 120 : W + 120 - k * (W + 240),
+      H * (.12 + .17 * i) + Math.sin(k * 14 + i) * 90, 14 + i % 2 * 4, Math.floor(t * 9 + i) % 2, false, 4, 3);
+  }
+  // with a face, visitors settle beside the head so they never cover the eyes
+  const perch = src.face && src.span ? toView(inFrame([src.focus[0] + src.span * 1.7, src.focus[1] - src.span * .5], place)) : spot;
+  wishes.filter(w => VISITORS.includes(w)).forEach((w, n) => visitor(ctx, H, t, w, n, [perch[0], perch[1] + n * 170]));
+}
+
 let words = null;
 function wordDots(text, H) {
   const key = `${text}|${H}|${document.fonts.status}`;
@@ -432,9 +534,10 @@ function render(ctx, H, t) {
   const name = opt('style'), st = STYLES[name], rows = Math.ceil(H / PITCH), len = duration(), zoom = $('#zoom').checked;
   ctx.fillStyle = st.bg; ctx.fillRect(0, 0, W, H);
   let data = null, mask = null, z = 1, fx = W / 2, fy = H * .45;
-  if (src) {
+  let place = null;
+  if (src && !loading) {
     if (sampler.height !== rows) sampler.height = rows;
-    const place = placing(H), key = `${H}|${version}`;
+    place = placing(H); const key = `${H}|${version}`;
     if (!levels || levels.key !== key) {
       const all = compose(src.frames[0], H, rows, [0, 0, W, H]);
       const a = Math.ceil(place.x / PITCH), b = Math.ceil(place.y / PITCH);
@@ -492,18 +595,31 @@ function render(ctx, H, t) {
       const shine = Math.max(0, 1 - Math.abs(px + py - sweep) / 130);
       if (shine && m > .5) { r *= 1 + .25 * shine; col = mix(col, [255, 255, 255], shine * .6); }
       // dots swirl in from the dark, eyes first; they scatter again before the loop
-      let q = src ? ease(clamp((t - Math.hypot(px - fx, py - fy) / H * .9 - rand(i + 3) * .35) / .9)) : 1;
+      const dist = Math.hypot(px - fx, py - fy), fxName = opt('fx');
+      const delay = fxName === 'ripple' ? dist / H * 1.9 : fxName === 'stardust' ? rand(i + 3) * 1.6 : dist / H * .9 + rand(i + 3) * .35;
+      let q = place ? ease(clamp((t - delay) / .9)) : 1;
       q *= 1 - out;
-      if (q < 1) {
+      if (fxName === 'ripple' && place) { // rings of light travelling out from the focus
+        const wave = Math.max(0, 1 - Math.abs(dist - ((t * 620) % (H * 1.3))) / 90) * (t < 5 ? 1 : .35);
+        r *= q * (1 + .7 * wave); col = mix(col, [255, 255, 255], wave * .45);
+        const push = wave * 16 / (dist || 1);
+        dot(px + (px - fx) * push, py + (py - fy) * push, r, col);
+      } else if (fxName === 'stardust' && q < 1) { // falls from the sky and flashes as it lands
+        if (q > 0) dot(px + (1 - q) * 90, py - (1 - q) * (500 + rand(i + 1) * 900), r * (.4 + .6 * q), mix(col, [255, 255, 255], (1 - q) * .8));
+      } else if (q < 1) {
         const a = rand(i) * 6.283 + (1 - q) * 2.4, far = (150 + rand(i + 1) * 700) * (1 - q);
         dot(px + Math.cos(a) * far, py + Math.sin(a) * far, r * (.35 + .65 * q), col);
       } else dot(px, py, r, col);
     }
   }
-  if (src && t > 4.6 && !out) drift(H, t, breeze, (st.c || STYLES.rose.c)[1], (px, py) =>
+  if (place && t > 4.6 && !out && !wishes.some(w => ['hearts', 'petals', 'snow'].includes(w))) drift(H, t, breeze, (st.c || STYLES.rose.c)[1], (px, py) =>
     px >= 0 && px < W && py >= 0 && py < H && !front[Math.floor(py / PITCH) * COLS + Math.floor(px / PITCH)]);
   paint(ctx, buckets);
+  if (place && opt('fx') === 'stardust' && !out) for (let i = 0; i < 12; i++) if (t > 2.4)
+    star(rand(i + 61) * W, rand(i + 83) * H * .8, 30 * Math.max(0, Math.sin(t * 2.6 + i * 1.7)), [255, 244, 210]);
+  paint(ctx, buckets);
   drawNote(ctx, H, t, len, out, zoom);
+  if (place && !out) extras(ctx, H, t, place, (st.c || STYLES.rose.c)[1]);
   glow(ctx, H);
 }
 function drawNote(ctx, H, t, len, out, zoom) {
@@ -614,7 +730,15 @@ $('#share').addEventListener('click', () => navigator.share({ files: [lastFile] 
 /* ---------- controls ---------- */
 const changed = () => { lastFile = null; $('#share').hidden = true; start = performance.now(); };
 $('#file').addEventListener('change', e => { load(e.target.files[0]); e.target.value = ''; });
-document.querySelectorAll('#styles input,#shapes input,#zoom').forEach(e => e.addEventListener('change', changed));
+document.querySelectorAll('#styles input,#shapes input,#fx input,#zoom').forEach(e => e.addEventListener('change', changed));
+$('#wish').addEventListener('input', e => {
+  const text = e.target.value.toLowerCase(), hits = WISHES.filter(w => w[1].test(text));
+  wishes = hits.map(w => w[0]).slice(0, 3);
+  $('#wishsay').textContent = !text.trim() ? 'Try: hummingbird, bee, butterfly, twinkle, hearts, petals, snow, fireworks.'
+    : !hits.length ? "I can't do that one yet. Try: hummingbird, bee, butterfly, twinkle, hearts, petals, snow, fireworks."
+    : `Adding ${hits.slice(0, 3).map(w => w[2]).join(' and ')}.${wishes.some(w => VISITORS.includes(w)) ? ' Tap the picture to choose where it lands.' : ''}`;
+  changed();
+});
 $('#note').addEventListener('input', () => { lastFile = null; $('#share').hidden = true; });
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); if (!busy && !dlg.open) load(e.dataTransfer.files[0]); });

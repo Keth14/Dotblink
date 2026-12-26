@@ -16,9 +16,10 @@ canvas{max-width:100%;max-height:72vh;border-radius:20px;background:#0b0408;box-
 input[type=file],fieldset input,.check input{position:absolute;opacity:0;width:1px;height:1px}
 .pick span,button{display:block;text-align:center;font:700 1rem Space,system-ui,sans-serif;padding:14px 18px;border-radius:999px;cursor:pointer}
 .pick span{background:var(--pink);color:#20050f}
-input:focus-visible+span,button:focus-visible,#note:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:3px}
+input:focus-visible+span,button:focus-visible,#note:focus-visible,#wish:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .field{display:grid;gap:6px;color:var(--soft)}
-#note{width:100%;font:500 1.1rem Doto,monospace;color:var(--ink);background:#0004;border:1px solid var(--line);border-radius:12px;padding:12px}
+#wishsay{color:var(--soft);font-size:.9rem;margin-top:-8px}
+#note,#wish{width:100%;font:500 1.1rem Doto,monospace;color:var(--ink);background:#0004;border:1px solid var(--line);border-radius:12px;padding:12px}
 fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:8px;min-width:0}
 legend{color:var(--soft);margin-bottom:6px}
 fieldset span,.check span{display:block;padding:10px 14px;border:1px solid var(--line);border-radius:999px;cursor:pointer}
@@ -37,3 +38,4 @@ dialog .actions{width:100%}
 dialog button{white-space:nowrap}
 .doc{max-width:600px}
 @media(min-width:760px){main{grid-template-columns:1fr 1fr}header,footer{grid-column:1/-1}main.doc{display:block}}
+#wish{font:400 1rem Space,system-ui,sans-serif}
