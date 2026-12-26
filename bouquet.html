@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>A bouquet that never wilts — Dotblink</title>
+<meta name="description" content="Send flowers made of thousands of dots: they grow in 3D, butterflies visit, and your words appear.">
+<meta property="og:title" content="These flowers never wilt">
+<meta property="og:description" content="Open it. Made of dots, for you.">
+<meta name="theme-color" content="#12070d">
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>dot<span>bloom</span></h1>
+    <p>Flowers that never wilt. <a href="./">Use a photo instead</a></p>
+  </header>
+  <div class="stage">
+    <canvas id="view" width="1080" height="1920" role="img" aria-label="A 3D bouquet made of dots"></canvas>
+  </div>
+  <section class="panel" aria-label="Controls">
+    <fieldset><legend>Flowers</legend>
+      <label><input type="radio" name="flowers" value="mix" checked><span>Lilies and roses</span></label>
+      <label><input type="radio" name="flowers" value="rose"><span>Roses</span></label>
+      <label><input type="radio" name="flowers" value="tulip"><span>Tulips</span></label>
+    </fieldset>
+    <fieldset><legend>Wrap</legend>
+      <label><input type="radio" name="wrap" value="blush" checked><span>Blush</span></label>
+      <label><input type="radio" name="wrap" value="ivory"><span>Ivory</span></label>
+      <label><input type="radio" name="wrap" value="night"><span>Midnight</span></label>
+    </fieldset>
+    <label class="field">Your line to them
+      <input id="note" type="text" maxlength="60" autocomplete="off" placeholder="these ones stay">
+    </label>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button id="save">Save video</button>
+      <button id="still">Save picture</button>
+      <button id="link">Copy link</button>
+      <button id="share" hidden>Send it</button>
+    </div>
+  </section>
+  <footer>Made on your device. <a href="privacy.html">Privacy</a></footer>
+</main>
+<script src="vendor/mp4-muxer.js"></script>
+<script src="bouquet.js"></script>
+</body>
+</html>

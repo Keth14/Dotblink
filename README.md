@@ -19,6 +19,14 @@ Turn a photo or a short clip into a dot-matrix keepsake to send someone you love
 
 Nothing is uploaded.
 
+## Flowers that never wilt
+
+**[Open the bouquet](https://keth14.github.io/Dotblink/bouquet.html)**: no photo needed.
+
+- Lilies and roses, roses or tulips, in a blush, ivory or midnight wrap, all built from 3D dots.
+- It grows from the ribbon up, butterflies visit, the camera dives into the blooms and your line appears.
+- Save as MP4 or PNG, or **Copy link** so they can watch it bloom on their own screen. The link contains your line, so anyone with the link can read it.
+
 ## Run
 
 The live link above works on any phone or laptop. It is a static site: no build step, no server, no accounts.
